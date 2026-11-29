@@ -1,4 +1,5 @@
 import { publishHttpError } from '@/lib/http-error-store';
+import { requestHttpAuth } from '@/lib/http-auth-store';
 import { beginHttpRequest, endHttpRequest } from '@/lib/http-loading-store';
 import { showErrorPopup } from '@/lib/status-popup-store';
 
@@ -28,6 +29,7 @@ export class HttpError extends Error {
   readonly statusText: string;
   readonly data: unknown;
   readonly url: string;
+  readonly requireLogin: boolean;
 
   constructor(response: Response, data: unknown, url: string) {
     const detail =
@@ -41,6 +43,7 @@ export class HttpError extends Error {
     this.statusText = response.statusText;
     this.data = data;
     this.url = url;
+    this.requireLogin = data?.requireLogin ?? false;
   }
 }
 
@@ -101,10 +104,9 @@ export class HttpService {
       ...init
     } = options;
     const url = buildUrl(this.apiUrl, path, query);
+    const performRequest = async (allowAuthRetry: boolean): Promise<T> => {
     const headers = new Headers(headersInit);
 
-    if (showLoading) beginHttpRequest();
-    try {
       if (auth && this.tokenGetter && !headers.has('Authorization')) {
         const token = await this.tokenGetter();
         if (token) headers.set('Authorization', `Bearer ${token}`);
@@ -132,12 +134,21 @@ export class HttpService {
       const data = await parseBody(response);
       if (!response.ok) {
         const error = new HttpError(response, data, url);
+        if (error.requireLogin && allowAuthRetry) {
+          await requestHttpAuth();
+          return performRequest(false);
+        }
         if (notifyError) {
           notifyRequestFailure(error.message.replace(/^HTTP\s+/, ''), error.status, error.url);
         }
         throw error;
       }
       return data as T;
+    };
+
+    if (showLoading) beginHttpRequest();
+    try {
+      return await performRequest(true);
     } catch (error) {
       if (error instanceof HttpError) throw error;
       const message = error instanceof Error ? error.message : 'Network request failed.';

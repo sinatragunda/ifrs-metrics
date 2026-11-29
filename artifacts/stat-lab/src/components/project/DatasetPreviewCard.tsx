@@ -1,0 +1,221 @@
+import { useState } from 'react';
+import { FileSpreadsheet, Filter, X } from 'lucide-react';
+import type { Dataset } from '@/lib/workspace-types';
+
+type DatasetPreviewCardProps = {
+  dataset: Dataset;
+  visibleRows: Dataset['rows'];
+  appliedFilter: { field: string; op: string; value: string } | null;
+  resultsCount: number;
+  onActiveTabChange: (tab: 'data' | 'results') => void;
+  onClearFilter: () => void;
+  onDatasetChange: (dataset: Dataset) => void;
+  onError: (message: string) => void;
+};
+
+export function DatasetPreviewCard({
+  dataset,
+  visibleRows,
+  appliedFilter,
+  resultsCount,
+  onActiveTabChange,
+  onClearFilter,
+  onDatasetChange,
+  onError,
+}: DatasetPreviewCardProps) {
+  const [editingColumnIndex, setEditingColumnIndex] = useState<number | null>(null);
+  const [editingCell, setEditingCell] = useState<{ rowIndex: number; columnName: string } | null>(null);
+  const [editValue, setEditValue] = useState('');
+
+  const cancelEdit = () => {
+    setEditingColumnIndex(null);
+    setEditingCell(null);
+    setEditValue('');
+  };
+
+  const startColumnEdit = (columnIndex: number) => {
+    setEditingCell(null);
+    setEditingColumnIndex(columnIndex);
+    setEditValue(dataset.columns[columnIndex]?.name ?? '');
+  };
+
+  const saveColumnEdit = () => {
+    if (editingColumnIndex === null) return;
+    const currentColumn = dataset.columns[editingColumnIndex];
+    if (!currentColumn) return;
+    const nextName = editValue.trim();
+
+    if (!nextName) {
+      onError('Column name cannot be empty.');
+      cancelEdit();
+      return;
+    }
+
+    if (dataset.columns.some((column, index) => index !== editingColumnIndex && column.name === nextName)) {
+      onError('Column names must be unique.');
+      cancelEdit();
+      return;
+    }
+
+    const nextColumns = dataset.columns.map((column, index) =>
+      index === editingColumnIndex ? { ...column, name: nextName } : column,
+    );
+    const nextRows = dataset.rows.map((row) => {
+      const entries = dataset.columns.map((column, index) => [
+        index === editingColumnIndex ? nextName : column.name,
+        row[column.name],
+      ] as const);
+      return Object.fromEntries(entries);
+    });
+
+    onDatasetChange({ ...dataset, columns: nextColumns, rows: nextRows });
+    cancelEdit();
+  };
+
+  const startCellEdit = (rowIndex: number, columnName: string) => {
+    setEditingColumnIndex(null);
+    setEditingCell({ rowIndex, columnName });
+    const value = visibleRows[rowIndex]?.[columnName];
+    setEditValue(value === null || value === undefined ? '' : String(value));
+  };
+
+  const saveCellEdit = () => {
+    if (!editingCell) return;
+    const column = dataset.columns.find((item) => item.name === editingCell.columnName);
+    if (!column) return;
+
+    const sourceRow = visibleRows[editingCell.rowIndex];
+    const datasetRowIndex = sourceRow ? dataset.rows.indexOf(sourceRow) : -1;
+    if (datasetRowIndex < 0) {
+      cancelEdit();
+      return;
+    }
+
+    let nextValue: string | number | null = editValue;
+    if (column.type === 'number') {
+      const trimmed = editValue.trim();
+      if (!trimmed) nextValue = null;
+      else {
+        const parsed = Number(trimmed);
+        if (Number.isNaN(parsed)) {
+          onError(`"${trimmed}" is not a valid number for ${column.name}.`);
+          cancelEdit();
+          return;
+        }
+        nextValue = parsed;
+      }
+    } else if (!editValue.trim()) {
+      nextValue = null;
+    }
+
+    const nextRows = dataset.rows.map((row, rowIndex) =>
+      rowIndex === datasetRowIndex ? { ...row, [editingCell.columnName]: nextValue } : row,
+    );
+    onDatasetChange({ ...dataset, rows: nextRows });
+    cancelEdit();
+  };
+
+  return (
+    <section className="stat-card overflow-hidden appear">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#d2dfe3] px-5 py-4">
+        <div className="flex items-center gap-3">
+          <div className="grid h-9 w-9 place-items-center rounded-lg bg-[#dcece8] text-[#147b69]">
+            <FileSpreadsheet size={17}/>
+          </div>
+          <div>
+            <h2 className="text-sm font-bold text-[#142a3d]">Dataset preview</h2>
+            <p className="text-[11px] text-[#64748b]">
+              {dataset.name} <span className="px-1">·</span> {appliedFilter ? `${visibleRows.length} filtered rows` : 'All rows'}
+            </p>
+          </div>
+        </div>
+        <div className="flex gap-1 rounded-lg bg-[#e7edef] p-1">
+          <button data-testid="tab-data" onClick={() => onActiveTabChange('data')} className="rounded-md bg-[#ffffff] px-3 py-1.5 text-[11px] font-semibold text-[#147b69] shadow-sm">Data</button>
+          <button data-testid="tab-results" onClick={() => onActiveTabChange('results')} className="rounded-md px-3 py-1.5 text-[11px] text-[#64748b] hover:text-[#147b69]">Results {resultsCount > 0 && `(${resultsCount})`}</button>
+        </div>
+      </div>
+      <div className="fine-grid border-b border-[#e7edef] px-5 py-3">
+        <div className="flex items-center gap-2 overflow-x-auto">
+          {dataset.columns.map((column, index) => (
+            <div key={column.name} data-testid={`field-chip-${index}`} className="flex shrink-0 items-center gap-2 rounded-md border border-[#d2dfe3] bg-[#ffffff]/95 px-2.5 py-1.5">
+              <span className={`h-1.5 w-1.5 rounded-full ${column.type === 'number' ? 'bg-[#147b69]' : 'bg-[#52687a]'}`}/>
+              <span className="mono text-[10px] text-[#40596b]">{column.name}</span>
+              <span className="text-[9px] uppercase text-[#64748b]">{column.type === 'number' ? '123' : 'abc'}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="overflow-x-auto">
+        {visibleRows.length ? (
+          <table className="w-full min-w-[680px] border-collapse text-left">
+            <thead>
+              <tr className="bg-[#f4f8f8]">
+                {dataset.columns.map((column, columnIndex) => (
+                  <th key={column.name} className="border-b border-[#d2dfe3] px-4 py-2.5 text-[10px] font-semibold uppercase tracking-[.1em] text-[#64748b]">
+                    {editingColumnIndex === columnIndex ? (
+                      <input
+                        autoFocus
+                        value={editValue}
+                        onChange={(event) => setEditValue(event.target.value)}
+                        onBlur={saveColumnEdit}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') saveColumnEdit();
+                          if (event.key === 'Escape') cancelEdit();
+                        }}
+                        className="w-full rounded border border-[#b9cbd1] bg-white px-2 py-1 text-[11px] font-semibold uppercase tracking-[.08em] text-[#142a3d]"
+                      />
+                    ) : (
+                      <button type="button" onDoubleClick={() => startColumnEdit(columnIndex)} className="cursor-text text-left">
+                        {column.name}
+                      </button>
+                    )}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {visibleRows.slice(0, 12).map((row, rowIndex) => (
+                <tr data-testid={`row-dataset-${rowIndex}`} key={rowIndex} className="border-b border-[#e7edef] last:border-0 hover:bg-[#f4f8f8]">
+                  {dataset.columns.map((column) => {
+                    const isEditing = editingCell?.rowIndex === rowIndex && editingCell.columnName === column.name;
+                    return (
+                      <td data-testid={`cell-${rowIndex}-${column.name}`} key={column.name} className={`px-4 py-2.5 text-xs ${column.type === 'number' ? 'mono text-[#40596b]' : 'text-[#40596b]'}`}>
+                        {isEditing ? (
+                          <input
+                            autoFocus
+                            value={editValue}
+                            onChange={(event) => setEditValue(event.target.value)}
+                            onBlur={saveCellEdit}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter') saveCellEdit();
+                              if (event.key === 'Escape') cancelEdit();
+                            }}
+                            className="w-full rounded border border-[#b9cbd1] bg-white px-2 py-1 text-xs text-[#142a3d]"
+                          />
+                        ) : (
+                          <button type="button" onDoubleClick={() => startCellEdit(rowIndex, column.name)} className="w-full cursor-text text-left">
+                            {row[column.name] === null ? <span className="text-[#94a3b8]">Missing</span> : String(row[column.name])}
+                          </button>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <div data-testid="empty-filter" className="p-10 text-center">
+            <div className="mx-auto grid h-10 w-10 place-items-center rounded-xl bg-[#eef4f6] text-[#64748b]"><Filter size={18}/></div>
+            <p className="mt-3 text-sm font-semibold text-[#142a3d]">No rows match this filter</p>
+            <button data-testid="button-clear-filter" onClick={onClearFilter} className="btn-ghost mt-2">Clear filter</button>
+          </div>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e7edef] px-5 py-3 text-[10px] text-[#64748b]">
+        <span>Showing {Math.min(12, visibleRows.length)} of {visibleRows.length} rows</span>
+        {appliedFilter && <button data-testid="button-remove-filter" onClick={onClearFilter} className="btn-ghost !px-2 !py-1"><X size={12}/> Remove filter</button>}
+      </div>
+    </section>
+  );
+}

@@ -4,7 +4,7 @@ import { ArrowDownToLine, X } from 'lucide-react';
 import { Link, Redirect } from 'wouter';
 import { basePath } from '@/auth/clerk-config';
 import { latestProjectActivity } from '@/pages/WorkspaceHome';
-import { projectStandardLabels, type Project, type ProjectStore } from '@/lib/workspace-types';
+import { type Project, type ProjectStore } from '@/lib/workspace-types';
 
 export function AccountProjectsPage() {
   const { user, isLoaded } = useUser();
@@ -122,7 +122,7 @@ export function AccountProjectsPage() {
                     <td className="whitespace-nowrap border-b border-[#e7edef] px-1.5 py-2.5 text-right">
                       <Link href="/workspace/app" className="font-semibold text-[#142a3d] hover:text-[#147b69] hover:underline">{project.name}</Link>
                     </td>
-                    <td className="whitespace-nowrap border-b border-[#e7edef] px-1.5 py-2.5 text-right">{projectStandardLabels[project.standard]}</td>
+                    <td className="whitespace-nowrap border-b border-[#e7edef] px-1.5 py-2.5 text-right">{project.ifrsStandard?.value}</td>
                     <td className="whitespace-nowrap border-b border-[#e7edef] px-1.5 py-2.5 text-right">{project.files.length}</td>
                     <td className="whitespace-nowrap border-b border-[#e7edef] px-1.5 py-2.5 text-right">{new Date(project.createdAt).toLocaleDateString()}</td>
                     <td className={`whitespace-nowrap px-1.5 py-2.5 text-right ${index === visibleProjects.length - 1 ? '' : 'border-b border-[#e7edef]'}`}>{new Date(latestProjectActivity(project)).toLocaleDateString()}</td>

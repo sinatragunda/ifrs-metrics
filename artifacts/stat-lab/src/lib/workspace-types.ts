@@ -6,6 +6,12 @@ export type Dataset = {
     rows: Record<string, string | number | null>[];
 };
 
+export type IFRS_STANDARD = {
+    id: number;
+    code: string;
+    value:string
+}
+
 export type AnalysisResult = {
     id: string;
     title: string;
@@ -30,13 +36,11 @@ export type ProjectFile = {
     mappings: { source: string; target: string }[];
 };
 
-export type ProjectStandard = 'general' | 'ifrs16' | 'ifrs9' | 'ifrs17' | 'multiple';
-
 export type Project = {
     id: string;
     name: string;
-    standard: ProjectStandard;
     createdAt: string;
+    ifrsStandard?: IFRS_STANDARD;
     workspaceId?: string;
     ownerId?: string;
     ownerName?: string;
@@ -44,7 +48,7 @@ export type Project = {
 };
 
 export type WorkspaceRecord = {
-    id?: string;
+    id?: number;
     name: string;
     workspaceId?: string
     createdAt?: string;
@@ -66,22 +70,13 @@ export type CheckoutDraft = {
     dedicatedSupport: 'fortnight' | 'monthly' | null;
 };
 
+
 export const DEFAULT_WORKSPACE_ID = 'main';
 
 export const DEFAULT_WORKSPACE: WorkspaceRecord = {
-    id: DEFAULT_WORKSPACE_ID,
+    id: 0,
     name: 'Main workspace',
+    workspaceId: 'main',
     createdAt: new Date(0).toISOString(),
     isDefault: true,
 };
-
-export const projectStandardLabels: Record<ProjectStandard, string> = {
-    general: 'General / other',
-    ifrs16: 'IFRS 16 · Leases',
-    ifrs9: 'IFRS 9 · Financial instruments',
-    ifrs17: 'IFRS 17 · Insurance contracts',
-    multiple: 'Multiple IFRS standards',
-};
-
-export const isProjectStandard = (value: unknown): value is ProjectStandard =>
-    typeof value === 'string' && Object.prototype.hasOwnProperty.call(projectStandardLabels, value);

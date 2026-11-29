@@ -3,17 +3,209 @@ import { Activity, ArrowDownToLine, ArrowRight, BarChart3, Check, ChevronDown, C
 import { Link } from 'wouter';
 import * as XLSX from 'xlsx';
 import { useSessionUser } from '@/auth/session';
+import { DatasetPreviewCard } from '@/components/project/DatasetPreviewCard';
 import { UserAccountMenu } from '@/components/UserAccountMenu';
 import { catalog, columnLetter, demo, fmt, mean, numericFields, nums, toDataset, toDatasetFromMatrix, twoSidedTPValue, variance } from '@/lib/dataset';
 import { visibleProjectsInWorkspace, visibleWorkspaces } from '@/lib/project-access';
 import { httpService } from '@/lib/http-service';
-import {readProjectStore, readProjectStoreAsync} from '@/lib/project-store';
+import {
+  fetchWorkspaceProjects,
+  mergeWorkspaceProjects,
+  readProjectStore,
+  readProjectStoreAsync,
+} from '@/lib/project-store';
 import { showErrorPopup } from '@/lib/status-popup-store';
-import { DEFAULT_WORKSPACE_ID, projectStandardLabels, type ChatMessage, type Dataset, type Project, type ProjectFile, type ProjectStandard, type ProjectStore, type Saved } from '@/lib/workspace-types';
+
+import {
+    DEFAULT_WORKSPACE_ID,
+    type ChatMessage,
+    type Dataset,
+    type Project,
+    type ProjectFile,
+    type ProjectStore,
+    type Saved,
+    IFRS_STANDARD
+} from '@/lib/workspace-types';
 import { WorkspaceHomeSection } from '@/pages/WorkspaceHome';
 
 const PROJECTS_API_URL = String(import.meta.env.VITE_PROJECTS_API_URL ?? '');
 const PROJECTS_TEMPLATE_API_URL  = `${PROJECTS_API_URL}/template`;
+
+type ImportTemplateField = {
+  key: string;
+  label: string;
+};
+
+type ImportTemplate = {
+  id: string;
+  name: string;
+  fields: ImportTemplateField[];
+};
+
+type PendingImport = {
+  dataset: Dataset;
+  targets: string[];
+  /** Selected formatting-template field key per Excel column (unique across rows). */
+  templateKeys: string[];
+  size: number;
+  templates: ImportTemplate[];
+  selectedTemplateId: string;
+  loadingTemplates: boolean;
+};
+
+/** Standing dump until `/projects/{ifrsStandard}/template` is populated. */
+const STUB_IMPORT_TEMPLATES: ImportTemplate[] = [
+  {
+    id: 'loan-origination',
+    name: 'Loan origination',
+    fields: [
+      { key: 'loan_id', label: 'Loan Id' },
+      { key: 'orignation_interest_rate', label: 'Orignation Interest Rate' },
+    ],
+  },
+];
+
+function readTemplateString(...values: unknown[]) {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  }
+  return '';
+}
+
+function parseTemplateFields(fieldsRaw: unknown[]): ImportTemplateField[] {
+  return fieldsRaw
+    .map((field) => {
+      if (!field || typeof field !== 'object') return null;
+      const fieldRecord = field as Record<string, unknown>;
+      const key = readTemplateString(
+        fieldRecord.key,
+        fieldRecord.target,
+        fieldRecord.name,
+        fieldRecord.code,
+        fieldRecord.value,
+      );
+      if (!key) return null;
+      return {
+        key,
+        label: readTemplateString(fieldRecord.label, fieldRecord.description, fieldRecord.name, key) || key,
+      } satisfies ImportTemplateField;
+    })
+    .filter((field): field is ImportTemplateField => Boolean(field));
+}
+
+function parseImportTemplates(payload: unknown): ImportTemplate[] {
+  if (Array.isArray(payload)) {
+    return payload
+      .map((item, index) => {
+        if (!item || typeof item !== 'object') return null;
+        const record = item as Record<string, unknown>;
+        const fieldsRaw = Array.isArray(record.fields)
+          ? record.fields
+          : Array.isArray(record.mappings)
+            ? record.mappings
+            : Array.isArray(record.columns)
+              ? record.columns
+              : [];
+        const fields = parseTemplateFields(fieldsRaw);
+        if (!fields.length) return null;
+        const id = readTemplateString(record.id, record.template_id, record.templateId, record.name) || `template-${index + 1}`;
+        const name = readTemplateString(record.name, record.label, record.title) || `Template ${index + 1}`;
+        return { id, name, fields } satisfies ImportTemplate;
+      })
+      .filter((template): template is ImportTemplate => Boolean(template));
+  }
+
+  if (!payload || typeof payload !== 'object') return [];
+
+  const record = payload as Record<string, unknown>;
+  if (Array.isArray(record.templates)) return parseImportTemplates(record.templates);
+  if (Array.isArray(record.data)) return parseImportTemplates(record.data);
+
+  const nestedFields = Array.isArray(record.fields)
+    ? record.fields
+    : Array.isArray(record.mappings)
+      ? record.mappings
+      : Array.isArray(record.columns)
+        ? record.columns
+        : null;
+  if (nestedFields) {
+    const fields = parseTemplateFields(nestedFields);
+    if (!fields.length) return [];
+    const name = readTemplateString(record.name, record.label, record.title) || 'Formatting template';
+    const id = readTemplateString(record.id, record.template_id, record.templateId, name) || 'template-1';
+    return [{ id, name, fields }];
+  }
+
+  // Dict response: { "loan origination": [{ name, key }, ...] } or { "loan_id": "Loan Id", ... }
+  return Object.entries(record)
+    .map(([templateName, value], index) => {
+      if (Array.isArray(value)) {
+        const fields = parseTemplateFields(value);
+        if (!fields.length) return null;
+        return {
+          id: slugifyTemplateId(templateName) || `template-${index + 1}`,
+          name: templateName,
+          fields,
+        } satisfies ImportTemplate;
+      }
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        const fields = Object.entries(value as Record<string, unknown>)
+          .map(([key, label]) => {
+            const fieldKey = readTemplateString(key);
+            if (!fieldKey) return null;
+            return {
+              key: fieldKey,
+              label: readTemplateString(label, fieldKey) || fieldKey,
+            } satisfies ImportTemplateField;
+          })
+          .filter((field): field is ImportTemplateField => Boolean(field));
+        if (!fields.length) return null;
+        return {
+          id: slugifyTemplateId(templateName) || `template-${index + 1}`,
+          name: templateName,
+          fields,
+        } satisfies ImportTemplate;
+      }
+      if (typeof value === 'string' && value.trim()) {
+        return {
+          id: slugifyTemplateId(templateName) || `field-${index + 1}`,
+          name: 'Formatting template',
+          fields: [{ key: templateName, label: value.trim() }],
+        } satisfies ImportTemplate;
+      }
+      return null;
+    })
+    .filter((template): template is ImportTemplate => Boolean(template))
+    .reduce<ImportTemplate[]>((acc, template) => {
+      // Flatten single-field dict entries ({ loan_id: "Loan Id", ... }) into one template.
+      if (template.name === 'Formatting template' && template.fields.length === 1) {
+        const existing = acc.find((item) => item.name === 'Formatting template');
+        if (existing) {
+          existing.fields.push(...template.fields);
+          return acc;
+        }
+      }
+      acc.push(template);
+      return acc;
+    }, []);
+}
+
+function slugifyTemplateId(value: string) {
+  return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
+function emptyTemplateKeys(columnCount: number) {
+  return Array.from({ length: columnCount }, () => '');
+}
+
+function projectStandardPath(project?: Project | null) {
+  const standard = project?.ifrsStandard;
+  if (!standard) return '';
+  return encodeURIComponent(String(standard.code || standard.value || standard.id || ''));
+}
+
+// This is a bad presentation constants should come with no trailing spaces
 
 export function WorkspaceAppRoute() {
   const user = useSessionUser();
@@ -51,6 +243,8 @@ export function Workspace() {
     try { return localStorage.getItem('ifrs-lab-sidebar-collapsed') === 'true'; }
     catch { return false; }
   });
+
+  const [ifrsStandards ,setIfrsStandards] = useState<IFRS_STANDARD[]>([]);
   const [search, setSearch] = useState('');
   const [openGroups, setOpenGroups] = useState<string[]>(['Explore', 'Compare']);
   const [numericField, setNumericField] = useState(numericFields(dataset)[0] || '');
@@ -66,8 +260,8 @@ export function Workspace() {
   const [projectStore, setProjectStore] = useState<ProjectStore>(readProjectStore);
   const [projectManagerOpen, setProjectManagerOpen] = useState(false);
   const [projectNameInput, setProjectNameInput] = useState('');
-  const [projectStandardInput, setProjectStandardInput] = useState<ProjectStandard | ''>('');
-  const [pendingImport, setPendingImport] = useState<{ dataset: Dataset; targets: string[]; size: number } | null>(null);
+  const [projectStandardInput, setProjectStandardInput] = useState<string>('');
+  const [pendingImport, setPendingImport] = useState<PendingImport | null>(null);
   const [expandedProjects, setExpandedProjects] = useState<string[]>(() =>
     projectStore.activeProjectId ? [projectStore.activeProjectId] : [],
   );
@@ -80,14 +274,13 @@ export function Workspace() {
   };
 
     useEffect(() => {
-        const callback = (res: any)=>{
-            rest.ifrs_standards
-        };
 
-        const error = ()=> showErrorPopup('Failied to load project templates');
-
-        httpService.get(PROJECTS_TEMPLATE_API_URL).then(callback ,error);
-    }, []);
+        if(projectManagerOpen  && ifrsStandards.length <= 0) {
+            const callback = (res: any) => setIfrsStandards(res.ifrs_standards);
+            const error = () => showErrorPopup('Failed to load project templates');
+            httpService.get(PROJECTS_TEMPLATE_API_URL).then(callback, error);
+        }
+    },[projectManagerOpen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -108,6 +301,34 @@ export function Workspace() {
       cancelled = true;
     };
   }, [user]);
+
+  useEffect(() => {
+    const workspaceId = projectStore.activeWorkspaceId;
+    if (!workspaceId) return;
+
+    let cancelled = false;
+    void fetchWorkspaceProjects(workspaceId)
+      .then((projects) => {
+        if (cancelled) return;
+        setProjectStore((old) => {
+          if (old.activeWorkspaceId !== workspaceId) return old;
+          return mergeWorkspaceProjects(old, workspaceId, projects);
+        });
+        setExpandedProjects((current) => {
+          const firstId = projects[0]?.id;
+          if (!firstId || current.includes(firstId)) return current;
+          return [...current, firstId];
+        });
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        showErrorPopup(error instanceof Error ? error.message : 'Failed to load workspace projects.');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [projectStore.activeWorkspaceId]);
 
   useEffect(() => {
     if (!projectManagerOpen && !pendingImport) return;
@@ -260,7 +481,49 @@ export function Workspace() {
         parsed = toDataset(text, file.name, delimiter);
       }
       if (!parsed.rows.length || !parsed.columns.length) throw new Error('No rows or columns were found.');
-      setPendingImport({ dataset: parsed, targets: parsed.columns.map((column) => column.name), size: file.size });
+
+      const active = projectStore.projects.find((project) => project.id === projectStore.activeProjectId);
+      const stub = STUB_IMPORT_TEMPLATES;
+      setPendingImport({
+        dataset: parsed,
+        targets: parsed.columns.map((column) => column.name),
+        templateKeys: emptyTemplateKeys(parsed.columns.length),
+        size: file.size,
+        templates: stub,
+        selectedTemplateId: stub[0]?.id || '',
+        loadingTemplates: true,
+      });
+
+      const standardPath = projectStandardPath(active);
+      if (!standardPath || !PROJECTS_API_URL) {
+        setPendingImport((old) => old ? { ...old, loadingTemplates: false } : old);
+        return;
+      }
+
+      void httpService
+        .get(`${PROJECTS_API_URL.replace(/\/+$/, '')}/${standardPath}/template`, {
+          notifyError: false,
+          showLoading: false,
+        })
+        .then((payload) => {
+          const loaded = parseImportTemplates(payload);
+          const templates = loaded.length ? loaded : stub;
+          setPendingImport((old) => old
+            ? {
+              ...old,
+              templates,
+              selectedTemplateId: templates.some((item) => item.id === old.selectedTemplateId)
+                ? old.selectedTemplateId
+                : (templates[0]?.id || ''),
+              loadingTemplates: false,
+            }
+            : old);
+        })
+        .catch(() => {
+          setPendingImport((old) => old
+            ? { ...old, templates: stub, selectedTemplateId: stub[0]?.id || '', loadingTemplates: false }
+            : old);
+        });
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not read this file.'); }
     finally { setUploadBusy(false); if (fileRef.current) fileRef.current.value = ''; }
   };
@@ -268,13 +531,9 @@ export function Workspace() {
     const name = projectNameInput.trim();
     if (!name || !projectStandardInput) return;
     const project: Project = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       name,
       standard: projectStandardInput,
-      createdAt: new Date().toISOString(),
       workspaceId: projectStore.activeWorkspaceId,
-      ownerId: user?.id ?? null,
-      ownerName: user?.fullName || user?.primaryEmailAddress?.emailAddress || 'Demo session',
       files: [],
     };
 
@@ -304,7 +563,8 @@ export function Workspace() {
           name: typeof remote?.name === 'string' && remote.name ? remote.name : project.name,
           createdAt: typeof remote?.createdAt === 'string' && remote.createdAt ? remote.createdAt : project.createdAt,
         });
-      }, () => showErrorPopup('Failed to create project. Try again.'));
+        setProjectManagerOpen(false);
+      }, (error) => showErrorPopup(error?.message));
   };
   const selectProject = (project: Project) => {
     const file = project.files.find((item) => item.id === projectStore.activeFileId) ?? project.files[0];
@@ -319,11 +579,49 @@ export function Workspace() {
     setActiveTab('data');
     setProjectManagerOpen(false);
   };
+  const selectedImportTemplate = pendingImport?.templates.find((template) => template.id === pendingImport.selectedTemplateId) ?? null;
+
+  const setTemplateKeyForColumn = (columnIndex: number, nextKey: string) => {
+    if (!pendingImport) return;
+    if (nextKey) {
+      const alreadyUsed = pendingImport.templateKeys.some((key, index) => index !== columnIndex && key === nextKey);
+      if (alreadyUsed) {
+        const field = selectedImportTemplate?.fields.find((item) => item.key === nextKey);
+        showErrorPopup(`“${field?.label || nextKey}” is already mapped to another Excel column.`);
+        setError(`Formatting-template field “${field?.label || nextKey}” can only be mapped once.`);
+        return;
+      }
+    }
+    setPendingImport((old) => {
+      if (!old) return old;
+      const template = old.templates.find((item) => item.id === old.selectedTemplateId);
+      const field = template?.fields.find((item) => item.key === nextKey);
+      return {
+        ...old,
+        templateKeys: old.templateKeys.map((key, index) => index === columnIndex ? nextKey : key),
+        targets: old.targets.map((target, index) =>
+          index === columnIndex && nextKey
+            ? (field?.key || nextKey)
+            : target,
+        ),
+      };
+    });
+    setError('');
+  };
+
   const confirmImport = () => {
     if (!pendingImport || !projectStore.activeProjectId) return;
-    const targets = pendingImport.targets.map((target) => target.trim());
+    const targets = pendingImport.targets.map((target, index) =>
+      (pendingImport.templateKeys[index] || target).trim(),
+    );
     if (targets.some((target) => !target) || new Set(targets.map((target) => target.toLowerCase())).size !== targets.length) {
       setError('Each mapped field needs a unique, non-empty name.');
+      return;
+    }
+    const usedTemplateKeys = pendingImport.templateKeys.filter(Boolean);
+    if (new Set(usedTemplateKeys).size !== usedTemplateKeys.length) {
+      setError('Each formatting-template field can only be mapped to one Excel column.');
+      showErrorPopup('Each formatting-template field can only be mapped once.');
       return;
     }
     const sourceDataset = pendingImport.dataset;
@@ -339,7 +637,10 @@ export function Workspace() {
       name: sourceDataset.name,
       importedAt: new Date().toISOString(),
       dataset: mappedDataset,
-      mappings: sourceDataset.columns.map((column, index) => ({ source: `${columnLetter(index)} · ${column.name}`, target: targets[index] })),
+      mappings: sourceDataset.columns.map((column, index) => ({
+        source: `${columnLetter(index)} · ${column.name}`,
+        target: targets[index],
+      })),
     };
     setProjectStore((old) => ({
       ...old,
@@ -349,6 +650,25 @@ export function Workspace() {
     setSaved({ dataset: mappedDataset, results: [], messages: [] });
     setAppliedFilter(null); setActiveTab('data'); setPendingImport(null); setError('');
   };
+  const persistDataset = (nextDataset: Dataset) => {
+    setSaved((old) => ({ ...old, dataset: nextDataset }));
+    setProjectStore((old) => {
+      if (!old.activeProjectId || !old.activeFileId) return old;
+      return {
+        ...old,
+        projects: old.projects.map((project) => project.id !== old.activeProjectId
+          ? project
+          : {
+            ...project,
+            files: project.files.map((file) => file.id !== old.activeFileId
+              ? file
+              : { ...file, dataset: nextDataset }),
+          }),
+      };
+    });
+    setAppliedFilter(null);
+    setError('');
+  };
   const exportCsv = () => {
     const escaped = (v: unknown) => { const s = v === null || v === undefined ? '' : String(v); return /[",\r\n\t]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     const body = [dataset.columns.map((c) => escaped(c.name)).join(','), ...dataset.rows.map((r) => dataset.columns.map((c) => escaped(r[c.name])).join(','))].join('\r\n');
@@ -356,30 +676,27 @@ export function Workspace() {
   };
   const reset = () => { setSaved({ dataset:demo, results:[], messages:[] }); setAppliedFilter(null); setError(''); setActiveTab('data'); };
   const accessibleWorkspaces = visibleWorkspaces(projectStore.workspaces, user);
-  const activeWorkspaceId = accessibleWorkspaces.some((workspace) => workspace.id === projectStore.activeWorkspaceId)
+  const activeWorkspaceId = accessibleWorkspaces.some((workspace) => workspace.workspaceId === projectStore.activeWorkspaceId)
     ? projectStore.activeWorkspaceId
-    : (accessibleWorkspaces[0]?.id ?? DEFAULT_WORKSPACE_ID);
+    : (accessibleWorkspaces[0]?.workspaceId ?? DEFAULT_WORKSPACE_ID);
   const workspaceProjects = visibleProjectsInWorkspace(projectStore.projects, activeWorkspaceId, user);
   const activeProject = workspaceProjects.find((project) => project.id === projectStore.activeProjectId);
 
   useEffect(() => {
     setProjectStore((old) => {
       const workspaces = visibleWorkspaces(old.workspaces, user);
-      const nextWorkspaceId = workspaces.some((workspace) => workspace.id === old.activeWorkspaceId)
+      const nextWorkspaceId = workspaces.some((workspace) => workspace.workspaceId === old.activeWorkspaceId)
         ? old.activeWorkspaceId
-        : (workspaces[0]?.id ?? DEFAULT_WORKSPACE_ID);
-      const projects = visibleProjectsInWorkspace(old.projects, nextWorkspaceId, user);
-      const keepProject = Boolean(old.activeProjectId && projects.some((project) => project.id === old.activeProjectId));
-      const nextProjectId = keepProject ? old.activeProjectId : null;
-      if (nextWorkspaceId === old.activeWorkspaceId && nextProjectId === old.activeProjectId) return old;
+        : (workspaces[0]?.workspaceId ?? DEFAULT_WORKSPACE_ID);
+      if (nextWorkspaceId === old.activeWorkspaceId) return old;
       return {
         ...old,
         activeWorkspaceId: nextWorkspaceId,
-        activeProjectId: nextProjectId,
-        activeFileId: keepProject ? old.activeFileId : null,
+        activeProjectId: null,
+        activeFileId: null,
       };
     });
-  }, [user, projectStore.projects, projectStore.workspaces]);
+  }, [user, projectStore.workspaces]);
 
   const toggleProjectExpanded = (projectId: string) => {
     setExpandedProjects((current) =>
@@ -424,23 +741,28 @@ export function Workspace() {
          */}
         <select aria-label="Select workspace" value={activeWorkspaceId} onChange={(event) => {
           const nextWorkspaceId = event.target.value;
-          const nextProject = visibleProjectsInWorkspace(projectStore.projects, nextWorkspaceId, user)[0];
           setProjectStore((old) => ({
             ...old,
             activeWorkspaceId: nextWorkspaceId,
-            activeProjectId: nextProject?.id ?? null,
+            activeProjectId: null,
             activeFileId: null,
           }));
-          if (nextProject) setExpandedProjects((current) => current.includes(nextProject.id) ? current : [...current, nextProject.id]);
         }} className="mb-2 w-full rounded-[4px] border border-[#d8dde4] bg-white px-2.5 py-1.5 text-xs font-medium text-[#1f2328]">
-          {accessibleWorkspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}{workspace.isDefault ? ' · Default' : ''}</option>)}
+          {accessibleWorkspaces.map((workspace) => {
+            const id = workspace.workspaceId || String(workspace.id ?? '');
+            return (
+              <option key={id} value={id}>
+                {workspace.name}{workspace.isDefault ? ' · Default' : ''}
+              </option>
+            );
+          })}
         </select>
 
         <div className="mb-2 rounded-[4px] border border-[#d8dde4] bg-white">
           <div className="flex items-center gap-1 border-b border-[#edebe9] px-2 py-1.5">
             <FolderOpen size={14} className="ms-folder-open shrink-0" fill="currentColor" />
             <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-[#1f2328]">
-              {accessibleWorkspaces.find((workspace) => workspace.id === activeWorkspaceId)?.name ?? 'Workspace'}
+              {accessibleWorkspaces.find((workspace) => workspace.workspaceId === activeWorkspaceId)?.name ?? 'Workspace'}
             </span>
             <button type="button" title="Projects & files" aria-label="Projects and files" onClick={() => setProjectManagerOpen(true)} className="grid h-6 w-6 place-items-center rounded-[3px] text-[#0078d4] hover:bg-[#cce4f7]">
               <FolderPlus size={13}/>
@@ -476,7 +798,7 @@ export function Workspace() {
                         : <Folder size={14} className="ms-folder shrink-0" fill="currentColor" />}
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[11px] font-medium text-[#1f2328]">{project.name}</span>
-                        <span className="block truncate text-[9px] text-[#605e5c]">{projectStandardLabels[project.standard]}</span>
+                        <span className="block truncate text-[9px] text-[#605e5c]">{project.ifrsStandard?.value}</span>
                       </span>
                     </button>
                   </div>
@@ -586,27 +908,16 @@ export function Workspace() {
         <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
           <div className="min-w-0 space-y-5">
             {activeTab === 'data' ? <>
-              <section className="stat-card overflow-hidden appear">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#d2dfe3] px-5 py-4">
-                  <div className="flex items-center gap-3"><div className="grid h-9 w-9 place-items-center rounded-lg bg-[#dcece8] text-[#147b69]"><FileSpreadsheet size={17}/></div><div><h2 className="text-sm font-bold text-[#142a3d]">Dataset preview</h2><p className="text-[11px] text-[#64748b]">{dataset.name} <span className="px-1">·</span> {appliedFilter ? `${visibleRows.length} filtered rows` : 'All rows'}</p></div></div>
-                  <div className="flex gap-1 rounded-lg bg-[#e7edef] p-1">
-                    <button data-testid="tab-data" onClick={() => setActiveTab('data')} className="rounded-md bg-[#ffffff] px-3 py-1.5 text-[11px] font-semibold text-[#147b69] shadow-sm">Data</button>
-                    <button data-testid="tab-results" onClick={() => setActiveTab('results')} className="rounded-md px-3 py-1.5 text-[11px] text-[#64748b] hover:text-[#147b69]">Results {results.length > 0 && `(${results.length})`}</button>
-                  </div>
-                </div>
-                <div className="fine-grid border-b border-[#e7edef] px-5 py-3">
-                  <div className="flex items-center gap-2 overflow-x-auto">
-                    {dataset.columns.map((c, i) => <div key={c.name} data-testid={`field-chip-${i}`} className="flex shrink-0 items-center gap-2 rounded-md border border-[#d2dfe3] bg-[#ffffff]/95 px-2.5 py-1.5"><span className={`h-1.5 w-1.5 rounded-full ${c.type === 'number' ? 'bg-[#147b69]' : 'bg-[#52687a]'}`}/><span className="mono text-[10px] text-[#40596b]">{c.name}</span><span className="text-[9px] uppercase text-[#64748b]">{c.type === 'number' ? '123' : 'abc'}</span></div>)}
-                  </div>
-                </div>
-                <div className="overflow-x-auto">
-                  {visibleRows.length ? <table className="w-full min-w-[680px] border-collapse text-left">
-                    <thead><tr className="bg-[#f4f8f8]">{dataset.columns.map((c) => <th key={c.name} className="border-b border-[#d2dfe3] px-4 py-2.5 text-[10px] font-semibold uppercase tracking-[.1em] text-[#64748b]">{c.name}</th>)}</tr></thead>
-                    <tbody>{visibleRows.slice(0, 12).map((row, ri) => <tr data-testid={`row-dataset-${ri}`} key={ri} className="border-b border-[#e7edef] last:border-0 hover:bg-[#f4f8f8]">{dataset.columns.map((c) => <td data-testid={`cell-${ri}-${c.name}`} key={c.name} className={`px-4 py-2.5 text-xs ${c.type === 'number' ? 'mono text-[#40596b]' : 'text-[#40596b]'}`}>{row[c.name] === null ? <span className="text-[#94a3b8]">Missing</span> : String(row[c.name])}</td>)}</tr>)}</tbody>
-                  </table> : <div data-testid="empty-filter" className="p-10 text-center"><div className="mx-auto grid h-10 w-10 place-items-center rounded-xl bg-[#eef4f6] text-[#64748b]"><Filter size={18}/></div><p className="mt-3 text-sm font-semibold text-[#142a3d]">No rows match this filter</p><button data-testid="button-clear-filter" onClick={() => setAppliedFilter(null)} className="btn-ghost mt-2">Clear filter</button></div>}
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e7edef] px-5 py-3 text-[10px] text-[#64748b]"><span>Showing {Math.min(12, visibleRows.length)} of {visibleRows.length} rows</span>{appliedFilter && <button data-testid="button-remove-filter" onClick={() => setAppliedFilter(null)} className="btn-ghost !px-2 !py-1"><X size={12}/> Remove filter</button>}</div>
-              </section>
+              <DatasetPreviewCard
+                dataset={dataset}
+                visibleRows={visibleRows}
+                appliedFilter={appliedFilter}
+                resultsCount={results.length}
+                onActiveTabChange={setActiveTab}
+                onClearFilter={() => setAppliedFilter(null)}
+                onDatasetChange={persistDataset}
+                onError={setError}
+              />
 
               <section className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                 <div className="stat-card p-5">
@@ -695,14 +1006,16 @@ export function Workspace() {
           <input value={projectNameInput} onChange={(event) => setProjectNameInput(event.target.value)} placeholder="New project name" aria-label="New project name" className="min-w-0 flex-1 rounded-lg border border-[#d2dfe3] bg-[#ffffff] px-3 py-2.5 text-sm"/>
           <select
               value={projectStandardInput}
-              onChange={(event) => setProjectStandardInput(event.target.value as ProjectStandard | '')}
+              onChange={(event) => setProjectStandardInput(event.target.value)}
               aria-label="Project standard" required className="rounded-lg border border-[#d2dfe3] bg-[#ffffff] px-3 py-2.5 text-sm text-[#40596b]">
-            <option value="" disabled>Select a project standard</option>
-            <option value="ifrs16">{projectStandardLabels.ifrs16}</option>
-            <option value="ifrs9">{projectStandardLabels.ifrs9}</option>
-            <option value="ifrs17">{projectStandardLabels.ifrs17}</option>
-            <option value="multiple">{projectStandardLabels.multiple}</option>
-            <option value="general">{projectStandardLabels.general}</option>
+              <option value="" disabled>Select a project standard</option>
+              {
+                  ifrsStandards.map((standard:any)=>(
+                      <option key = {standard.id} value={standard.code}>
+                          {standard.value}
+                      </option>
+                  ))
+              }
           </select>
 
           <button type="submit" disabled={!projectNameInput.trim() || !projectStandardInput} className="btn-primary disabled:opacity-50"><FolderPlus size={14}/> Start project</button>
@@ -711,7 +1024,7 @@ export function Workspace() {
           <section className="rounded-xl border border-[#d2dfe3] p-3">
             <h3 className="mb-2 text-[10px] font-bold uppercase tracking-[.12em] text-[#64748b]">Projects</h3>
             {!workspaceProjects.length && <p className="p-2 text-xs text-[#64748b]">Create a project to start organizing files in this workspace.</p>}
-            {workspaceProjects.map((project) => <button key={project.id} onClick={() => selectProject(project)} className={`mb-1 flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-xs ${project.id === projectStore.activeProjectId ? 'bg-[#dcece8] font-semibold text-[#147b69]' : 'hover:bg-[#f4f8f8]'}`}><span className="flex min-w-0 items-center gap-2"><FolderOpen size={14}/><span className="min-w-0 truncate">{project.name}<span className="mt-1 block truncate text-[9px] font-normal text-[#64748b]">{projectStandardLabels[project.standard]}</span></span></span><span className="text-[10px] opacity-70">{project.files.length}</span></button>)}
+            {workspaceProjects.map((project) => <button key={project.id} onClick={() => selectProject(project)} className={`mb-1 flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-xs ${project.id === projectStore.activeProjectId ? 'bg-[#dcece8] font-semibold text-[#147b69]' : 'hover:bg-[#f4f8f8]'}`}><span className="flex min-w-0 items-center gap-2"><FolderOpen size={14}/><span className="min-w-0 truncate">{project.name}<span className="mt-1 block truncate text-[9px] font-normal text-[#64748b]">{project.ifrsStandard?.value}</span></span></span><span className="text-[10px] opacity-70">{project.files.length}</span></button>)}
           </section>
           <section className="rounded-xl border border-[#d2dfe3] p-3">
             <div className="mb-2 flex items-center justify-between gap-2"><h3 className="truncate text-[10px] font-bold uppercase tracking-[.12em] text-[#64748b]">{activeProject?.name ?? 'Project files'}</h3>
@@ -725,16 +1038,109 @@ export function Workspace() {
       </div>
     </div>}
     {pendingImport && <div className="fixed inset-0 z-[60] grid place-items-center bg-[#142a3d]/55 p-4" role="dialog" aria-modal="true" aria-labelledby="mapping-title" onClick={(event) => { if (event.target === event.currentTarget) cancelPendingImport(); }}>
-      <div className="stat-card max-h-[90dvh] w-full max-w-3xl overflow-y-auto p-5 sm:p-7">
-        <div className="flex items-start justify-between gap-4"><div><p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#147b69]">Import to {activeProject?.name}</p><h2 id="mapping-title" className="mt-1 text-xl font-bold text-[#142a3d]">Map your columns</h2><p className="mt-1 text-xs text-[#64748b]">{pendingImport.dataset.name} · {pendingImport.dataset.rows.length} rows · edit field names to match your project.</p></div><button onClick={cancelPendingImport} aria-label="Cancel mapping" className="btn-icon !rounded-[3px] !w-8 !h-8"><X size={18}/></button></div>
+      <div className="stat-card max-h-[90dvh] w-full max-w-5xl overflow-y-auto p-5 sm:p-7">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#147b69]">Import to {activeProject?.name}</p>
+            <h2 id="mapping-title" className="mt-1 text-xl font-bold text-[#142a3d]">Map your columns</h2>
+            <p className="mt-1 text-xs text-[#64748b]">{pendingImport.dataset.name} · {pendingImport.dataset.rows.length} rows · edit field names to match your project.</p>
+          </div>
+          <button onClick={cancelPendingImport} aria-label="Cancel mapping" className="btn-icon !rounded-[3px] !w-8 !h-8"><X size={18}/></button>
+        </div>
+
+        <div className="mt-5 grid gap-2 sm:max-w-sm">
+          <label htmlFor="formatting-template" className="text-[10px] font-bold uppercase tracking-[.12em] text-[#64748b]">Formatting template</label>
+          <select
+            id="formatting-template"
+            value={pendingImport.selectedTemplateId}
+            disabled={pendingImport.loadingTemplates || !pendingImport.templates.length}
+            onChange={(event) => {
+              const nextId = event.target.value;
+              setPendingImport((old) => old
+                ? {
+                  ...old,
+                  selectedTemplateId: nextId,
+                  templateKeys: emptyTemplateKeys(old.dataset.columns.length),
+                }
+                : old);
+              setError('');
+            }}
+            className="w-full rounded-md border border-[#d2dfe3] bg-[#ffffff] px-2.5 py-2 text-xs text-[#142a3d]"
+          >
+            {!pendingImport.templates.length && <option value="">No templates available</option>}
+            {pendingImport.templates.map((template) => (
+              <option key={template.id} value={template.id}>{template.name}</option>
+            ))}
+          </select>
+          {pendingImport.loadingTemplates && <p className="text-[11px] text-[#64748b]">Loading templates…</p>}
+        </div>
+
         <div className="mt-5 overflow-x-auto rounded-xl border border-[#d2dfe3]">
-          <table className="w-full min-w-[560px] text-left"><thead className="bg-[#f4f8f8] text-[10px] uppercase tracking-wide text-[#64748b]"><tr><th className="px-3 py-2">Excel column</th><th className="px-3 py-2">Source heading</th><th className="px-3 py-2">Map to project field</th><th className="px-3 py-2">Example value</th></tr></thead>
-            <tbody>{pendingImport.dataset.columns.map((column, index) => <tr key={`${index}-${column.name}`} className="border-t border-[#e7edef]"><td className="px-3 py-2 text-xs font-semibold text-[#147b69]">{columnLetter(index)}</td><td className="px-3 py-2 text-xs text-[#40596b]">{column.name}</td><td className="px-3 py-2"><input value={pendingImport.targets[index]} onChange={(event) => setPendingImport((old) => old ? { ...old, targets: old.targets.map((target, i) => i === index ? event.target.value : target) } : old)} aria-label={`Map ${column.name}`} className="w-full rounded-md border border-[#d2dfe3] bg-[#ffffff] px-2.5 py-2 text-xs"/></td><td className="max-w-[160px] truncate px-3 py-2 text-xs text-[#64748b]">{String(pendingImport.dataset.rows[0]?.[column.name] ?? '—')}</td></tr>)}</tbody>
+          <table className="w-full min-w-[760px] text-left">
+            <thead className="bg-[#f4f8f8] text-[10px] uppercase tracking-wide text-[#64748b]">
+              <tr>
+                <th className="px-3 py-2">Excel column</th>
+                <th className="px-3 py-2">Source heading</th>
+                <th className="px-3 py-2">Map to project field</th>
+                <th className="px-3 py-2">Formatting-template field</th>
+                <th className="px-3 py-2">Example value</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pendingImport.dataset.columns.map((column, index) => {
+                const selectedKey = pendingImport.templateKeys[index] || '';
+                const templateFields = selectedImportTemplate?.fields ?? [];
+                return (
+                  <tr key={`${index}-${column.name}`} className="border-t border-[#e7edef]">
+                    <td className="px-3 py-2 text-xs font-semibold text-[#147b69]">{columnLetter(index)}</td>
+                    <td className="px-3 py-2 text-xs text-[#40596b]">{column.name}</td>
+                    <td className="px-3 py-2">
+                      <input
+                        value={pendingImport.targets[index]}
+                        onChange={(event) => setPendingImport((old) => old
+                          ? { ...old, targets: old.targets.map((target, i) => i === index ? event.target.value : target) }
+                          : old)}
+                        aria-label={`Map ${column.name}`}
+                        className="w-full rounded-md border border-[#d2dfe3] bg-[#ffffff] px-2.5 py-2 text-xs"
+                      />
+                    </td>
+                    <td className="px-3 py-2">
+                      <select
+                        value={selectedKey}
+                        onChange={(event) => setTemplateKeyForColumn(index, event.target.value)}
+                        aria-label={`Formatting template field for ${column.name}`}
+                        className="w-full min-w-[180px] rounded-md border border-[#d2dfe3] bg-[#ffffff] px-2.5 py-2 text-xs"
+                      >
+                        <option value="">Not mapped</option>
+                        {templateFields.map((field) => {
+                          const takenElsewhere = pendingImport.templateKeys.some(
+                            (key, keyIndex) => keyIndex !== index && key === field.key,
+                          );
+                          return (
+                            <option key={field.key} value={field.key} disabled={takenElsewhere}>
+                              {field.label}{takenElsewhere ? ' (already mapped)' : ''}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </td>
+                    <td className="max-w-[160px] truncate px-3 py-2 text-xs text-[#64748b]">
+                      {String(pendingImport.dataset.rows[0]?.[column.name] ?? '—')}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
           </table>
         </div>
-        <p className="mt-3 text-[11px] text-[#64748b]">Example: map Column A to <strong>principal</strong>. Your original file stays unchanged.</p>
+        <p className="mt-3 text-[11px] text-[#64748b]">
+          Example: map Column A to <strong>loan_id</strong> on the formatting template. Each template field can only be used once. Your original file stays unchanged.
+        </p>
         {error && <p role="alert" className="mt-3 text-xs text-[#922f27]">{error}</p>}
-        <div className="mt-5 flex justify-end gap-2"><button onClick={cancelPendingImport} className="btn-secondary">Cancel</button><button onClick={confirmImport} className="btn-primary">Save to project</button></div>
+        <div className="mt-5 flex justify-end gap-2">
+          <button onClick={cancelPendingImport} className="btn-secondary">Cancel</button>
+          <button onClick={confirmImport} className="btn-primary">Save to project</button>
+        </div>
       </div>
     </div>}
   </div>;

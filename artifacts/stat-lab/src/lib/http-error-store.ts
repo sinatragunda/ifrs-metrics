@@ -28,12 +28,13 @@ export function subscribeHttpError(listener: Listener) {
 }
 
 export function publishHttpError(input: { message: string; status?: number; url?: string }) {
-  emit({
-    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    message: input.message,
-    status: input.status,
-    url: input.url,
-  });
+    const dataEvent = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        message: input.message,
+        status: input.status,
+        url: input.url,
+    }
+    emit(dataEvent);
 }
 
 export function clearHttpError() {

@@ -3,7 +3,6 @@ import { useLocation } from "wouter";
 import { useMarketplaceCart } from "@/marketplace";
 import { LAB_RETURN_PATH, setCheckoutReturnPath } from "@/marketplace/storage";
 
-type PricingOption = "subscription" | "light" | "dedicated";
 type BillingCadence = "fortnight" | "monthly";
 
 const currencyFormatter = new Intl.NumberFormat("en-US", {
@@ -13,6 +12,14 @@ const currencyFormatter = new Intl.NumberFormat("en-US", {
 
 function formatAmount(amount: number): string {
   return currencyFormatter.format(amount);
+}
+
+function CheckIcon() {
+  return (
+    <svg className="pricing-check" viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M4.5 10.5 8 14l7.5-8" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
 }
 
 function Arrow() {
@@ -27,110 +34,246 @@ const enterpriseInquiryHref = `mailto:sales@ifrsmetrics.com?subject=${encodeURIC
   "Hello IFRS Metrics team,\n\nI would like to discuss Enterprise coverage.\n\nContact name:\nOrganization:\nWork email:\nStandards or reports needed (IFRS 16, IFRS 9, IFRS 17):\nWhat problem or reporting workflow do you need help with?\nApproximate number of users:\nDesired timeline:\n\nThank you.",
 )}`;
 
+function CadenceBlock({
+  value,
+  onChange,
+  label,
+}: {
+  value: BillingCadence;
+  onChange: (next: BillingCadence) => void;
+  label: string;
+}) {
+  return (
+    <div className="pricing-cadence" role="radiogroup" aria-label={label}>
+      <button
+        type="button"
+        className={`pricing-cadence-option${value === "fortnight" ? " is-selected" : ""}`}
+        role="radio"
+        aria-checked={value === "fortnight"}
+        onClick={() => onChange("fortnight")}
+      >
+        <span className="pricing-cadence-mark" aria-hidden="true" />
+        Pay fortnightly
+      </button>
+      <button
+        type="button"
+        className={`pricing-cadence-option${value === "monthly" ? " is-selected" : ""}`}
+        role="radio"
+        aria-checked={value === "monthly"}
+        onClick={() => onChange("monthly")}
+      >
+        <span className="pricing-cadence-mark" aria-hidden="true" />
+        Pay monthly
+      </button>
+    </div>
+  );
+}
+
 export function PricingOptions() {
   const [, setLocation] = useLocation();
   const { upsertLabSelection } = useMarketplaceCart();
-  const [pricingOption, setPricingOption] = useState<PricingOption>("subscription");
   const [subscriptionCadence, setSubscriptionCadence] = useState<BillingCadence>("fortnight");
   const [lightSupportCadence, setLightSupportCadence] = useState<BillingCadence>("monthly");
   const [dedicatedSupportCadence, setDedicatedSupportCadence] = useState<BillingCadence>("monthly");
 
-  const selectedTotal =
-    pricingOption === "subscription"
-      ? {
-          amount: subscriptionCadence === "fortnight" ? 3.99 : 6.99,
-          cadence: subscriptionCadence,
-          label: subscriptionCadence === "fortnight"
-            ? "All reports · $3.99 per fortnight"
-            : "All reports · $6.99 per month",
-        }
-      : pricingOption === "light"
-        ? {
-            amount: lightSupportCadence === "fortnight" ? 80 : 120,
-            cadence: lightSupportCadence,
-            label: `Light support · $${lightSupportCadence === "fortnight" ? "80.00 per fortnight" : "120.00 per month"} (tax excluded)`,
-          }
-        : {
-            amount: dedicatedSupportCadence === "fortnight" ? 180 : 300,
-            cadence: dedicatedSupportCadence,
-            label: `Dedicated technical support · $${dedicatedSupportCadence === "fortnight" ? "180.00 per fortnight" : "300.00 per month"} (tax excluded)`,
-          };
+  const subscriptionPrice = subscriptionCadence === "fortnight" ? 3.99 : 6.99;
+  const lightPrice = lightSupportCadence === "fortnight" ? 80 : 120;
+  const dedicatedPrice = dedicatedSupportCadence === "fortnight" ? 180 : 300;
+
+  const goCheckout = (selection: {
+    plan: BillingCadence | null;
+    lightSupport: BillingCadence | null;
+    dedicatedSupport: BillingCadence | null;
+  }) => {
+    upsertLabSelection(selection);
+    setCheckoutReturnPath(LAB_RETURN_PATH);
+    setLocation("/checkout");
+  };
 
   return (
     <section className="pricing-section" id="pricing" aria-labelledby="pricing-title">
       <div className="frame">
         <div className="section-head">
-          <div><p className="section-index">Pricing</p><h2 className="section-title" id="pricing-title">Choose the coverage you need.</h2></div>
-          <p className="section-description">Every subscription includes all three planned reports: IFRS 16, IFRS 9, and IFRS 17.</p>
-        </div>
-        <div className="table-wrap">
-          <table className="pricing-table">
-            <thead><tr><th>Option</th><th>Reports / service</th><th>Billing cycle</th><th>Price</th><th className="select-cell">Select</th></tr></thead>
-            <tbody>
-              <tr className={pricingOption === "subscription" ? "selected" : ""}>
-                <td>All-report subscription</td><td>IFRS 16 · IFRS 9 · IFRS 17</td>
-                <td>
-                  <select
-                    className="pricing-cycle"
-                    aria-label="Subscription billing cycle"
-                    value={subscriptionCadence}
-                    onChange={(event) => setSubscriptionCadence(event.target.value as BillingCadence)}
-                  >
-                    <option value="fortnight">Per fortnight</option>
-                    <option value="monthly">Monthly</option>
-                  </select>
-                </td>
-                <td className="price">${subscriptionCadence === "fortnight" ? "3.99 / fortnight" : "6.99 / month"}</td>
-                <td className="select-cell"><input className="pricing-control" type="radio" name="ifrs-pricing" aria-label="Select all-report subscription" checked={pricingOption === "subscription"} onChange={() => setPricingOption("subscription")} /></td>
-              </tr>
-              <tr className={pricingOption === "light" ? "selected" : ""}>
-                <td>Light support</td><td>Help with specific requested tasks</td>
-                <td><select className="pricing-cycle" aria-label="Light support billing cycle" value={lightSupportCadence} onChange={(event) => setLightSupportCadence(event.target.value as BillingCadence)}><option value="fortnight">Per fortnight</option><option value="monthly">Monthly</option></select></td>
-                <td className="price">${lightSupportCadence === "fortnight" ? "80.00 / fortnight" : "120.00 / month"} <span className="pricing-tax">(tax excluded)</span></td>
-                <td className="select-cell"><input className="pricing-control" type="radio" name="ifrs-pricing" aria-label="Select light support" checked={pricingOption === "light"} onChange={() => setPricingOption("light")} /></td>
-              </tr>
-              <tr className={pricingOption === "dedicated" ? "selected" : ""}>
-                <td>Dedicated technical support</td><td>Dedicated technical assistance</td>
-                <td><select className="pricing-cycle" aria-label="Dedicated technical support billing cycle" value={dedicatedSupportCadence} onChange={(event) => setDedicatedSupportCadence(event.target.value as BillingCadence)}><option value="fortnight">Per fortnight</option><option value="monthly">Monthly</option></select></td>
-                <td className="price">${dedicatedSupportCadence === "fortnight" ? "180.00 / fortnight" : "300.00 / month"} <span className="pricing-tax">(tax excluded)</span></td>
-                <td className="select-cell"><input className="pricing-control" type="radio" name="ifrs-pricing" aria-label="Select dedicated technical support" checked={pricingOption === "dedicated"} onChange={() => setPricingOption("dedicated")} /></td>
-              </tr>
-              <tr>
-                <td>Enterprise coverage</td><td>Tailored reporting, onboarding, and support</td><td>Custom</td><td className="price">Contact for pricing</td>
-                <td className="select-cell"><a className="enterprise-contact" href={enterpriseInquiryHref} aria-label="Select Enterprise coverage and email an inquiry">Enquire</a></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div className="pricing-summary" aria-live="polite">
-          <strong>Your selection</strong>
-          <span>{selectedTotal.label}</span>
-          <span className="pricing-total">
-            Total: ${formatAmount(selectedTotal.amount)} / {selectedTotal.cadence === "fortnight" ? "fortnight" : "month"}
-          </span>
-        </div>
-        <div className="pricing-checkout">
-          <button
-            className="button pricing-checkout-button"
-            type="button"
-            onClick={() => {
-              upsertLabSelection({
-                plan: pricingOption === "subscription" ? subscriptionCadence : null,
-                lightSupport: pricingOption === "light" ? lightSupportCadence : null,
-                dedicatedSupport: pricingOption === "dedicated" ? dedicatedSupportCadence : null,
-              });
-              setCheckoutReturnPath(LAB_RETURN_PATH);
-              setLocation("/checkout");
-            }}
-            aria-describedby="checkout-routing-note"
-          >
-            Add to cart & checkout <Arrow />
-          </button>
-          <p className="pricing-checkout-note" id="checkout-routing-note">
-            Adds this Lab option to the shared cart with Loans & Deposits, then opens checkout review.
+          <div>
+            <p className="section-index">Pricing</p>
+            <h2 className="section-title" id="pricing-title">Choose the coverage you need.</h2>
+          </div>
+          <p className="section-description">
+            Every subscription includes all three planned reports: IFRS 16, IFRS 9, and IFRS 17.
           </p>
         </div>
-        <p className="pricing-note">Choose one pricing option. Support prices exclude tax. Selecting an option does not start a subscription or take payment.</p>
+
+        <div className="pricing-grid">
+          <article className="pricing-card is-featured">
+            <div className="pricing-card-top">
+              <h3 className="pricing-card-title">All reports</h3>
+              <span className="pricing-badge">Most popular</span>
+            </div>
+            <p className="pricing-card-copy">
+              Full access to the planned IFRS 16, IFRS 9, and IFRS 17 report workflows in one subscription.
+            </p>
+            <div className="pricing-callout">
+              <span className="pricing-callout-icon" aria-hidden="true">◆</span>
+              <p>Includes all three standards in one plan — no per-report add-ons.</p>
+            </div>
+            <CadenceBlock
+              value={subscriptionCadence}
+              onChange={setSubscriptionCadence}
+              label="Subscription billing cycle"
+            />
+            <div className="pricing-cost">
+              <div>
+                <p className="pricing-cost-label">Cost</p>
+                <p className="pricing-cost-hint">
+                  Per {subscriptionCadence === "fortnight" ? "fortnight" : "month"}
+                </p>
+              </div>
+              <p className="pricing-cost-value">${formatAmount(subscriptionPrice)}</p>
+            </div>
+            <button
+              className="button pricing-card-cta"
+              type="button"
+              onClick={() =>
+                goCheckout({ plan: subscriptionCadence, lightSupport: null, dedicatedSupport: null })
+              }
+            >
+              Choose plan <Arrow />
+            </button>
+            <div className="pricing-includes">
+              <p className="pricing-includes-title">What&apos;s included</p>
+              <ul>
+                <li><CheckIcon /> IFRS 16 · Leases</li>
+                <li><CheckIcon /> IFRS 9 · Financial instruments</li>
+                <li><CheckIcon /> IFRS 17 · Insurance contracts</li>
+                <li><CheckIcon /> Workspace Lab access</li>
+              </ul>
+            </div>
+          </article>
+
+          <article className="pricing-card">
+            <div className="pricing-card-top">
+              <h3 className="pricing-card-title">Light support</h3>
+            </div>
+            <p className="pricing-card-copy">
+              Task-based help when you need a hand with a specific report or review question.
+            </p>
+            <div className="pricing-callout">
+              <span className="pricing-callout-icon" aria-hidden="true">◇</span>
+              <p>Best for occasional guidance on scoped requests — tax excluded.</p>
+            </div>
+            <CadenceBlock
+              value={lightSupportCadence}
+              onChange={setLightSupportCadence}
+              label="Light support billing cycle"
+            />
+            <div className="pricing-cost">
+              <div>
+                <p className="pricing-cost-label">Cost</p>
+                <p className="pricing-cost-hint">
+                  Per {lightSupportCadence === "fortnight" ? "fortnight" : "month"} · tax excluded
+                </p>
+              </div>
+              <p className="pricing-cost-value">${formatAmount(lightPrice)}</p>
+            </div>
+            <button
+              className="button pricing-card-cta"
+              type="button"
+              onClick={() =>
+                goCheckout({ plan: null, lightSupport: lightSupportCadence, dedicatedSupport: null })
+              }
+            >
+              Choose plan <Arrow />
+            </button>
+            <div className="pricing-includes">
+              <p className="pricing-includes-title">What&apos;s included</p>
+              <ul>
+                <li><CheckIcon /> Help with specific requested tasks</li>
+                <li><CheckIcon /> Async guidance on report questions</li>
+                <li><CheckIcon /> Response within business hours</li>
+              </ul>
+            </div>
+          </article>
+
+          <article className="pricing-card">
+            <div className="pricing-card-top">
+              <h3 className="pricing-card-title">Dedicated support</h3>
+            </div>
+            <p className="pricing-card-copy">
+              Ongoing technical assistance for teams that need a steady partner through reporting cycles.
+            </p>
+            <div className="pricing-callout">
+              <span className="pricing-callout-icon" aria-hidden="true">▣</span>
+              <p>Dedicated technical assistance for deeper workflows — tax excluded.</p>
+            </div>
+            <CadenceBlock
+              value={dedicatedSupportCadence}
+              onChange={setDedicatedSupportCadence}
+              label="Dedicated support billing cycle"
+            />
+            <div className="pricing-cost">
+              <div>
+                <p className="pricing-cost-label">Cost</p>
+                <p className="pricing-cost-hint">
+                  Per {dedicatedSupportCadence === "fortnight" ? "fortnight" : "month"} · tax excluded
+                </p>
+              </div>
+              <p className="pricing-cost-value">${formatAmount(dedicatedPrice)}</p>
+            </div>
+            <button
+              className="button pricing-card-cta"
+              type="button"
+              onClick={() =>
+                goCheckout({ plan: null, lightSupport: null, dedicatedSupport: dedicatedSupportCadence })
+              }
+            >
+              Choose plan <Arrow />
+            </button>
+            <div className="pricing-includes">
+              <p className="pricing-includes-title">Everything in Light, and:</p>
+              <ul>
+                <li><CheckIcon /> Dedicated technical assistance</li>
+                <li><CheckIcon /> Priority response</li>
+                <li><CheckIcon /> Support through reporting cycles</li>
+              </ul>
+            </div>
+          </article>
+
+          <article className="pricing-card">
+            <div className="pricing-card-top">
+              <h3 className="pricing-card-title">Enterprise</h3>
+            </div>
+            <p className="pricing-card-copy">
+              Tailored reporting coverage, onboarding, and support for larger organizations.
+            </p>
+            <div className="pricing-callout">
+              <span className="pricing-callout-icon" aria-hidden="true">⌂</span>
+              <p>Custom coverage for multi-team reporting, onboarding, and support needs.</p>
+            </div>
+            <div className="pricing-cost">
+              <div>
+                <p className="pricing-cost-label">Cost</p>
+                <p className="pricing-cost-hint">Requires sales</p>
+              </div>
+              <p className="pricing-cost-value pricing-cost-value-text">Custom</p>
+            </div>
+            <a className="button pricing-card-cta" href={enterpriseInquiryHref}>
+              Contact sales <Arrow />
+            </a>
+            <div className="pricing-includes">
+              <p className="pricing-includes-title">Everything in Dedicated, and:</p>
+              <ul>
+                <li><CheckIcon /> Tailored reporting scope</li>
+                <li><CheckIcon /> Guided onboarding</li>
+                <li><CheckIcon /> Named support contact</li>
+                <li><CheckIcon /> Custom commercial terms</li>
+              </ul>
+            </div>
+          </article>
+        </div>
+
+        <p className="pricing-note">
+          Support prices exclude tax. Choosing a plan adds it to the shared cart with Loans & Deposits and opens checkout review — it does not start a subscription or take payment.
+        </p>
       </div>
     </section>
   );

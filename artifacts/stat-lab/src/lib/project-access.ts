@@ -145,10 +145,13 @@ export function visibleWorkspaces(workspaces: WorkspaceRecord[], user: SessionUs
 
 export function visibleProjectsInWorkspace(
   projects: Project[],
-  workspaceId:any,
+  workspaceId: any,
   user: SessionUserLike,
 ): Project[] {
-  return projects.filter(
-    (project) => project.workspaceId === workspaceId && canAccessProject(project, user),
-  );
+  return projects.filter((project) => {
+    if (String(project.workspaceId ?? '') !== String(workspaceId ?? '')) return false;
+    // Workspace project lists come from an authorized GET; show them for signed-in users.
+    if (user) return true;
+    return canAccessProject(project, user);
+  });
 }

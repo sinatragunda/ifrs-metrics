@@ -1,5 +1,6 @@
 import { ClerkProvider } from '@clerk/react';
 import { Route, Switch, useLocation } from 'wouter';
+import { HttpAuthDialog } from '@/components/HttpAuthDialog';
 import NotFound from '@/pages/not-found';
 import IfrsMetrics from '@/pages/IfrsMetrics';
 import LoansDepositsLanding from '@/pages/LoansDepositsLanding';
@@ -10,6 +11,7 @@ import { SessionUserContext } from '@/auth/session';
 import { AccountBillingRoute, AccountRoute } from '@/pages/AccountPages';
 import { CheckoutReviewPage } from '@/pages/CheckoutReviewPage';
 import { ConfirmInvitationPage } from '@/pages/ConfirmInvitation';
+import { SoftwareVersionsPage } from '@/pages/SoftwareVersions';
 import { WorkspaceAppRoute } from '@/pages/Workspace';
 import  {SignUpComplete} from  '@/pages/SignupComplete';
 
@@ -23,6 +25,7 @@ export function LocalRoutes() {
         <Route path="/loans-deposits" component={LoansDepositsLanding}/>
         <Route path="/workspace/*?" component={WorkspaceAppRoute}/>
         <Route path="/confirm_invitation" component={ConfirmInvitationPage}/>
+        <Route path="/software_versions" component={SoftwareVersionsPage}/>
         <Route path="/account/billing" component={ClerkSetupPage}/>
         <Route path="/account" component={ClerkSetupPage}/>
         <Route path="/checkout" component={ClerkSetupPage}/>
@@ -49,6 +52,7 @@ export function ClerkRoutes() {
     routerReplace={(to) => setLocation(stripBase(to), { replace: true })}
   >
     <ClerkSessionBridge>
+      <HttpAuthDialog />
       <Switch>
         <Route path="/" component={HomeRedirect}/>
         <Route path="/ifrs" component={IfrsMetrics}/>
@@ -56,6 +60,7 @@ export function ClerkRoutes() {
         <Route path="/loans-deposits" component={LoansDepositsLanding}/>
         <Route path="/workspace/*?" component={WorkspaceAppRoute}/>
         <Route path="/confirm_invitation" component={ConfirmInvitationPage}/>
+        <Route path="/software_versions" component={SoftwareVersionsPage}/>
         <Route path="/account/billing" component={AccountBillingRoute}/>
         <Route path="/account" component={AccountRoute}/>
         <Route path="/checkout" component={CheckoutReviewPage}/>

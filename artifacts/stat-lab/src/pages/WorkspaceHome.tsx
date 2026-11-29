@@ -17,11 +17,15 @@ import {
   type WorkspaceMember,
 } from '@/lib/workspace-members';
 import { fetchWorkspaceScopes, type WorkspaceScope } from '@/lib/workspace-template';
-import { DEFAULT_WORKSPACE, projectStandardLabels, type Project, type ProjectStore, type WorkspaceRecord } from '@/lib/workspace-types';
-import {showSuccessPopup} from "@/lib/status-popup-store.ts";
+import {
+  fetchWorkspaceProjects,
+  mergeWorkspaceProjects,
+} from '@/lib/project-store';
+import { DEFAULT_WORKSPACE, type Project, type ProjectStore, type WorkspaceRecord } from '@/lib/workspace-types';
+import { showErrorPopup, showSuccessPopup } from '@/lib/status-popup-store';
 
 function workspaceKey(workspace: WorkspaceRecord) {
-  return workspace.id || workspace.workspaceId || '';
+  return workspace.workspaceId || '';
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -78,25 +82,33 @@ export function WorkspaceHomeSection({
   const workspaces = visibleWorkspaces(projectStore.workspaces, user);
   const activeWorkspace = workspaces.find((workspace) => workspaceKey(workspace) === projectStore.activeWorkspaceId) ?? DEFAULT_WORKSPACE;
   const activeWorkspaceId = workspaceKey(activeWorkspace);
-  const projects = visibleProjectsInWorkspace(projectStore.projects, activeWorkspace.id, user)
+  // Match by workspaceId string (API / store key), not numeric workspace.id
+  const projects = visibleProjectsInWorkspace(projectStore.projects, activeWorkspaceId, user)
     .sort((a, b) => latestProjectActivity(b).localeCompare(latestProjectActivity(a)));
   const ownedProjects = projects.filter((project) => (user ? project.ownerId === user.id : !project.ownerId));
   const allProjectsSelected = ownedProjects.length > 0 && inviteProjectIds.length === ownedProjects.length;
 
   const chooseWorkspace = (id: string) => {
-    const nextProject = visibleProjectsInWorkspace(projectStore.projects, id, user)[0];
-    onProjectStoreChange({
-      ...projectStore,
-      activeWorkspaceId: id,
-      activeProjectId: nextProject?.id ?? null,
-      activeFileId: null,
-    });
     setInviteProjectIds([]);
     setInviteFeedback(null);
     setShowMembers(false);
     setMembers([]);
     setMembersSearch('');
     setMembersError(null);
+
+    void fetchWorkspaceProjects(id)
+      .then((loaded) => {
+        onProjectStoreChange(mergeWorkspaceProjects(projectStore, id, loaded));
+      })
+      .catch((error) => {
+        onProjectStoreChange({
+          ...projectStore,
+          activeWorkspaceId: id,
+          activeProjectId: null,
+          activeFileId: null,
+        });
+        showErrorPopup(error instanceof Error ? error.message : 'Failed to load workspace projects.');
+      });
   };
 
   const filteredMembers = members.filter((member) => {
@@ -156,18 +168,16 @@ export function WorkspaceHomeSection({
 
         const callback = (res: any)=> {
 
-        alert(JSON.stringify(res));
-
-        onProjectStoreChange({
-            ...projectStore,
-            workspaces: [...projectStore.workspaces, created],
-            activeWorkspaceId: created.id,
-            activeProjectId: null,
-            activeFileId: null,
-        });
-        setWorkspaceName('');
-        setShowCreateWorkspace(false);
-    };
+            onProjectStoreChange({
+                ...projectStore,
+                workspaces: [...projectStore.workspaces, created],
+                activeWorkspaceId: created.id,
+                activeProjectId: null,
+                activeFileId: null,
+            });
+            setWorkspaceName('');
+            setShowCreateWorkspace(false);
+        };
 
         const error = (res : any)=>{
             alert('Error '+JSON.stringify(res));
@@ -660,7 +670,7 @@ export function WorkspaceHomeSection({
                         />
                         <span className="min-w-0">
                           <span className="block truncate font-semibold text-[#142a3d]">{project.name}</span>
-                          <span className="block text-[11px] text-[#64748b]">{projectStandardLabels[project.standard]}</span>
+                          <span className="block text-[11px] text-[#64748b]">{project.ifrsStandard?.value}</span>
                         </span>
                       </label>
                     );
@@ -736,7 +746,7 @@ export function WorkspaceHomeSection({
             <article key={project.id} className="rounded-[3px] border border-[#d2dfe3] bg-white px-3.5 py-3 shadow-sm">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="text-[9px] font-bold uppercase tracking-[.12em] text-[#147b69]">{projectStandardLabels[project.standard]}</p>
+                  <p className="text-[9px] font-bold uppercase tracking-[.12em] text-[#147b69]">{project.ifrsStandard?.value}</p>
                   <h3 className="mt-0.5 truncate text-[14px] font-bold leading-tight text-[#142a3d]">{project.name}</h3>
                 </div>
                 <span className="shrink-0 rounded-[3px] bg-[#dcece8] px-1.5 py-0.5 text-[9px] font-semibold text-[#095e55]">

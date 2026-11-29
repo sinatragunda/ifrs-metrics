@@ -148,27 +148,206 @@
 .ifrs-page .standard li:before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--teal); position: absolute; left: 0; top: 5px; }
 .ifrs-page .future-note { margin-top: 11px; color: var(--muted); font-size: 10px; }
 .ifrs-page .pricing-section { padding: 70px 0; }
-.ifrs-page .pricing-table { min-width: 760px; }
-.ifrs-page .pricing-table th:nth-child(-n+3), .ifrs-page .pricing-table td:nth-child(-n+3) { text-align: left; }
-.ifrs-page .pricing-table td { vertical-align: middle; }
-.ifrs-page .pricing-tax { display: block; margin-top: 3px; color: var(--muted); font-size: 9px; font-weight: 500; white-space: nowrap; }
-.ifrs-page .pricing-table tr.selected { background: #f1f7f5; }
-.ifrs-page .pricing-table .price { color: var(--ink); font-weight: 700; }
-.ifrs-page .pricing-table .select-cell { text-align: center; }
-.ifrs-page .pricing-control { accent-color: var(--teal); width: 16px; height: 16px; cursor: pointer; }
-.ifrs-page .pricing-cycle { border: 1px solid #b9cbd1; border-radius: 4px; background: white; color: var(--ink); padding: 6px 8px; font: inherit; font-size: 10px; }
-.ifrs-page .pricing-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-top: 16px; border: 1px solid var(--line); background: #f5f8f7; padding: 14px 16px; font-size: 12px; }
-.ifrs-page .pricing-summary strong { color: var(--ink); }
-.ifrs-page .pricing-total { font-variant-numeric: tabular-nums; color: var(--teal-dark); font-weight: 700; }
-.ifrs-page .pricing-note { margin: 10px 0 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
-.ifrs-page .pricing-checkout { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-top: 18px; }
-.ifrs-page .pricing-checkout-button { border: 0; cursor: pointer; }
-.ifrs-page .pricing-checkout-button:focus-visible { outline: 3px solid rgba(14,120,107,.35); outline-offset: 3px; }
-.ifrs-page .pricing-checkout-note { margin: 0; color: var(--muted); font-size: 11px; }
-.ifrs-page .pricing-checkout-status { flex-basis: 100%; margin: 0; color: var(--amber-ink); font-size: 11px; }
-.ifrs-page .enterprise-contact { display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; background: var(--teal); color: white; padding: 7px 11px; font-size: 10px; font-weight: 700; text-decoration: none; white-space: nowrap; }
-.ifrs-page .enterprise-contact:hover { background: var(--teal-dark); }
-.ifrs-page .enterprise-contact:focus-visible { outline: 3px solid rgba(14,120,107,.3); outline-offset: 2px; }
+.ifrs-page .pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+  margin-top: 8px;
+}
+.ifrs-page .pricing-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 22px 20px 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #f4f8f9;
+}
+.ifrs-page .pricing-card.is-featured {
+  background: #eef6f4;
+  border-color: #b7d2cc;
+  box-shadow: 0 0 0 1px rgba(14, 120, 107, 0.08);
+}
+.ifrs-page .pricing-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ifrs-page .pricing-card-title {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.1;
+  letter-spacing: -.04em;
+  font-weight: 700;
+}
+.ifrs-page .pricing-badge {
+  flex: 0 0 auto;
+  border: 1px solid var(--ink);
+  border-radius: 999px;
+  padding: 4px 8px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--ink);
+  background: white;
+}
+.ifrs-page .pricing-card-copy {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  min-height: 3.2em;
+}
+.ifrs-page .pricing-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 12px;
+  border-radius: 10px;
+  background: rgba(20, 42, 61, 0.05);
+}
+.ifrs-page .pricing-callout-icon {
+  flex: 0 0 auto;
+  color: var(--teal-dark);
+  font-size: 11px;
+  line-height: 1.4;
+  margin-top: 1px;
+}
+.ifrs-page .pricing-callout p {
+  margin: 0;
+  color: #40596b;
+  font-size: 11px;
+  line-height: 1.45;
+}
+.ifrs-page .pricing-cadence {
+  display: grid;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 10px;
+  background: rgba(20, 42, 61, 0.05);
+}
+.ifrs-page .pricing-cadence-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.ifrs-page .pricing-cadence-option.is-selected {
+  background: white;
+  box-shadow: 0 0 0 1px rgba(20, 42, 61, 0.08);
+}
+.ifrs-page .pricing-cadence-mark {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid #8aa0ad;
+  background: transparent;
+  flex: 0 0 auto;
+}
+.ifrs-page .pricing-cadence-option.is-selected .pricing-cadence-mark {
+  border-color: var(--ink);
+  background:
+    radial-gradient(circle at center, var(--ink) 0 4px, transparent 4.5px);
+}
+.ifrs-page .pricing-cost {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 2px;
+}
+.ifrs-page .pricing-cost-label {
+  margin: 0;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.ifrs-page .pricing-cost-hint {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+.ifrs-page .pricing-cost-value {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1;
+  letter-spacing: -.045em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.ifrs-page .pricing-cost-value-text {
+  font-size: 20px;
+  letter-spacing: -.03em;
+}
+.ifrs-page .pricing-card-cta {
+  width: 100%;
+  justify-content: center;
+  border: 0;
+  cursor: pointer;
+  text-decoration: none;
+}
+.ifrs-page .pricing-card-cta:focus-visible {
+  outline: 3px solid rgba(14, 120, 107, .35);
+  outline-offset: 3px;
+}
+.ifrs-page .pricing-includes {
+  margin-top: auto;
+  padding-top: 4px;
+}
+.ifrs-page .pricing-includes-title {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -.02em;
+}
+.ifrs-page .pricing-includes ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.ifrs-page .pricing-includes li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: #40596b;
+  font-size: 11px;
+  line-height: 1.45;
+}
+.ifrs-page .pricing-check {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--teal);
+}
+.ifrs-page .pricing-note {
+  margin: 18px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+  max-width: 720px;
+}
 .ifrs-page .workflow { background: #183348; color: #f1f6f7; padding: 61px 0; position: relative; }
 .ifrs-page .workflow:after { content: "TRACE"; position: absolute; right: 4vw; top: 31px; font-size: 10px; letter-spacing: .2em; color: rgba(255,255,255,.26); writing-mode: vertical-rl; }
 .ifrs-page .workflow .section-index { color: #74c6b8; }
@@ -207,6 +386,9 @@
 .ifrs-page .footer { border-top: 1px solid var(--line); padding: 21px 0 30px; display: flex; justify-content: space-between; gap: 25px; color: var(--muted); font-size: 10px; }
 .ifrs-page .footer p { margin: 0; max-width: 750px; }
 .ifrs-page .footer-brand { font-weight: 700; color: var(--ink); white-space: nowrap; }
+@media (max-width: 1100px) {
+  .ifrs-page .pricing-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 760px) {
   .ifrs-page .frame { width: min(560px, calc(100% - 36px)); }
   .ifrs-page .header { height: 66px; }
@@ -232,6 +414,8 @@
   .ifrs-page .trust-intro { width: 100%; }
   .ifrs-page .section { padding: 58px 0; }
   .ifrs-page .pricing-section { padding: 58px 0; }
+  .ifrs-page .pricing-grid { grid-template-columns: 1fr; }
+  .ifrs-page .pricing-card-copy { min-height: unset; }
   .ifrs-page .section-head { display: block; }
   .ifrs-page .section-description { margin-top: 14px; }
   .ifrs-page .roadmap { grid-template-columns: 1fr; }
