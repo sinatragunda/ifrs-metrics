@@ -20,17 +20,68 @@ function readString(...values: unknown[]) {
 }
 
 function parseIfrsStandard(value: unknown): IFRS_STANDARD | undefined {
-  if (!value || typeof value !== 'object') return undefined;
+  if (value == null || value === '') return undefined;
+
+  if (typeof value === 'string' || typeof value === 'number') {
+    const text = String(value).trim();
+    if (!text) return undefined;
+    const asNum = Number(text);
+    const isNumericId = Number.isFinite(asNum) && String(asNum) === text;
+    return {
+      id: isNumericId ? asNum : 0,
+      code: text,
+      value: text,
+    };
+  }
+
+  if (typeof value !== 'object') return undefined;
   const record = value as Record<string, unknown>;
-  const id = Number(record.id);
-  const code = readString(record.code);
-  const label = readString(record.value, record.name, record.label);
+  const nested =
+    parseIfrsStandard(record.ifrs_standard)
+    || parseIfrsStandard(record.ifrsStandard)
+    || parseIfrsStandard(record.standard);
+  if (nested) return nested;
+
+  const idRaw = record.id ?? record.ifrs_standard_id ?? record.ifrsStandardId ?? record.standard_id;
+  const idNum = Number(idRaw);
+  const id = Number.isFinite(idNum) ? idNum : NaN;
+  const code = readString(
+    record.code,
+    record.ifrs_standard_code,
+    record.ifrsStandardCode,
+    record.standard_code,
+    record.standardCode,
+  );
+  const label = readString(
+    record.value,
+    record.name,
+    record.label,
+    record.ifrs_standard_value,
+    record.ifrsStandardValue,
+    record.standard_value,
+    record.standard_name,
+    record.standardName,
+  );
   if (!Number.isFinite(id) && !code && !label) return undefined;
   return {
     id: Number.isFinite(id) ? id : 0,
     code: code || label,
     value: label || code,
   };
+}
+
+function parseIfrsStandardFromProjectRecord(record: Record<string, unknown>): IFRS_STANDARD | undefined {
+  return (
+    parseIfrsStandard(record.ifrs_standard)
+    || parseIfrsStandard(record.ifrsStandard)
+    || parseIfrsStandard(record.standard)
+    || parseIfrsStandard({
+      id: record.ifrs_standard_id ?? record.ifrsStandardId ?? record.standard_id,
+      code: record.ifrs_standard_code ?? record.ifrsStandardCode ?? record.standard_code ?? record.standardCode,
+      value: record.ifrs_standard_value ?? record.ifrsStandardValue ?? record.standard_value
+        ?? record.standard_name ?? record.standardName,
+    })
+  );
 }
 
 export function parseProject(value: unknown, fallbackWorkspaceId?: string): Project | null {
@@ -45,10 +96,7 @@ export function parseProject(value: unknown, fallbackWorkspaceId?: string): Proj
     || fallbackWorkspaceId
     || DEFAULT_WORKSPACE_ID;
 
-  const ifrsStandard =
-    parseIfrsStandard(record.ifrs_standard)
-    || parseIfrsStandard(record.ifrsStandard)
-    || parseIfrsStandard(record.standard);
+  const ifrsStandard = parseIfrsStandardFromProjectRecord(record);
 
   return {
     id: id || `${workspaceId}-${name}`,
@@ -103,15 +151,28 @@ export function mergeWorkspaceProjects(
   projects: Project[],
 ): ProjectStore {
   const others = store.projects.filter((project) => project.workspaceId !== workspaceId);
+  const previousById = new Map(
+    store.projects
+      .filter((project) => project.workspaceId === workspaceId)
+      .map((project) => [project.id, project]),
+  );
+  const mergedProjects = projects.map((project) => {
+    const previous = previousById.get(project.id);
+    return {
+      ...project,
+      ifrsStandard: project.ifrsStandard ?? previous?.ifrsStandard,
+      files: project.files.length ? project.files : (previous?.files ?? project.files),
+    };
+  });
   const keepActive = Boolean(
-    store.activeProjectId && projects.some((project) => project.id === store.activeProjectId),
+    store.activeProjectId && mergedProjects.some((project) => project.id === store.activeProjectId),
   );
 
   return {
     ...store,
-    projects: [...others, ...projects],
+    projects: [...others, ...mergedProjects],
     activeWorkspaceId: workspaceId,
-    activeProjectId: keepActive ? store.activeProjectId : (projects[0]?.id ?? null),
+    activeProjectId: keepActive ? store.activeProjectId : (mergedProjects[0]?.id ?? null),
     activeFileId: keepActive ? store.activeFileId : null,
   };
 }
@@ -130,15 +191,18 @@ export function readProjectStore(): ProjectStore {
       ? parsed.activeWorkspaceId as string
       : DEFAULT_WORKSPACE_ID;
     const projects = Array.isArray(parsed.projects)
-      ? parsed.projects.map((project) => ({
-        ...project,
-        workspaceId:
-          typeof project.workspaceId === 'string'
-          && workspaces.some((workspace) => workspace.workspaceId === project.workspaceId)
-            ? project.workspaceId
-            : DEFAULT_WORKSPACE_ID,
-        files: Array.isArray(project.files) ? project.files : [],
-      }))
+      ? parsed.projects
+        .map((project) => parseProject(project, activeWorkspaceId))
+        .filter((project): project is Project => Boolean(project))
+        .map((project) => ({
+          ...project,
+          workspaceId:
+            typeof project.workspaceId === 'string'
+            && workspaces.some((workspace) => workspace.workspaceId === project.workspaceId)
+              ? project.workspaceId
+              : DEFAULT_WORKSPACE_ID,
+          files: Array.isArray(project.files) ? project.files : [],
+        }))
       : [];
     return {
       projects,

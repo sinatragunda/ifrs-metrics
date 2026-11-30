@@ -11,10 +11,11 @@ import { httpService } from '@/lib/http-service';
 import {
   fetchWorkspaceProjects,
   mergeWorkspaceProjects,
+  parseProject,
   readProjectStore,
   readProjectStoreAsync,
 } from '@/lib/project-store';
-import { showErrorPopup } from '@/lib/status-popup-store';
+import { showErrorPopup, showSuccessPopup } from '@/lib/status-popup-store';
 
 import {
     DEFAULT_WORKSPACE_ID,
@@ -31,39 +32,39 @@ import { WorkspaceHomeSection } from '@/pages/WorkspaceHome';
 const PROJECTS_API_URL = String(import.meta.env.VITE_PROJECTS_API_URL ?? '');
 const PROJECTS_TEMPLATE_API_URL  = `${PROJECTS_API_URL}/template`;
 
-type ImportTemplateField = {
-  key: string;
-  label: string;
+type ImportTemplateOption = {
+  id: string;
+  code: string;
+  value: string;
 };
 
-type ImportTemplate = {
-  id: string;
+type ImportTemplateField = {
+  key: string;
   name: string;
-  fields: ImportTemplateField[];
+};
+
+type FormattingTemplatePayload = {
+  templates: ImportTemplateOption[];
+  records: ImportTemplateField[];
+  recordsId: string;
+  recordsName: string;
 };
 
 type PendingImport = {
+  file: File;
   dataset: Dataset;
   targets: string[];
   /** Selected formatting-template field key per Excel column (unique across rows). */
   templateKeys: string[];
   size: number;
-  templates: ImportTemplate[];
+  templates: ImportTemplateOption[];
+  records: ImportTemplateField[];
+  recordsId: string;
+  recordsName: string;
   selectedTemplateId: string;
   loadingTemplates: boolean;
+  saving: boolean;
 };
-
-/** Standing dump until `/projects/{ifrsStandard}/template` is populated. */
-const STUB_IMPORT_TEMPLATES: ImportTemplate[] = [
-  {
-    id: 'loan-origination',
-    name: 'Loan origination',
-    fields: [
-      { key: 'loan_id', label: 'Loan Id' },
-      { key: 'orignation_interest_rate', label: 'Orignation Interest Rate' },
-    ],
-  },
-];
 
 function readTemplateString(...values: unknown[]) {
   for (const value of values) {
@@ -73,126 +74,64 @@ function readTemplateString(...values: unknown[]) {
   return '';
 }
 
-function parseTemplateFields(fieldsRaw: unknown[]): ImportTemplateField[] {
+function parseTemplateOptions(raw: unknown): ImportTemplateOption[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item, index) => {
+      if (!item || typeof item !== 'object') return null;
+      const record = item as Record<string, unknown>;
+      const code = readTemplateString(record.code, record.key);
+      const id = code || readTemplateString(record.id) || `template-${index + 1}`;
+      const value = readTemplateString(record.value, record.name, record.label, code, id) || id;
+      return { id, code: code || id, value } satisfies ImportTemplateOption;
+    })
+    .filter((item): item is ImportTemplateOption => Boolean(item));
+}
+
+function parseTemplateFields(fieldsRaw: unknown): ImportTemplateField[] {
+  if (!Array.isArray(fieldsRaw)) return [];
   return fieldsRaw
-    .map((field) => {
-      if (!field || typeof field !== 'object') return null;
-      const fieldRecord = field as Record<string, unknown>;
-      const key = readTemplateString(
-        fieldRecord.key,
-        fieldRecord.target,
-        fieldRecord.name,
-        fieldRecord.code,
-        fieldRecord.value,
-      );
+    .map((item) => {
+      if (!item || typeof item !== 'object') return null;
+      const fieldRecord = item as Record<string, unknown>;
+      const key = readTemplateString(fieldRecord.key, fieldRecord.code, fieldRecord.id);
       if (!key) return null;
       return {
         key,
-        label: readTemplateString(fieldRecord.label, fieldRecord.description, fieldRecord.name, key) || key,
+        name: readTemplateString(fieldRecord.name, fieldRecord.label, fieldRecord.value, key) || key,
       } satisfies ImportTemplateField;
     })
-    .filter((field): field is ImportTemplateField => Boolean(field));
+    .filter((item): item is ImportTemplateField => Boolean(item));
 }
 
-function parseImportTemplates(payload: unknown): ImportTemplate[] {
-  if (Array.isArray(payload)) {
-    return payload
-      .map((item, index) => {
-        if (!item || typeof item !== 'object') return null;
-        const record = item as Record<string, unknown>;
-        const fieldsRaw = Array.isArray(record.fields)
-          ? record.fields
-          : Array.isArray(record.mappings)
-            ? record.mappings
-            : Array.isArray(record.columns)
-              ? record.columns
-              : [];
-        const fields = parseTemplateFields(fieldsRaw);
-        if (!fields.length) return null;
-        const id = readTemplateString(record.id, record.template_id, record.templateId, record.name) || `template-${index + 1}`;
-        const name = readTemplateString(record.name, record.label, record.title) || `Template ${index + 1}`;
-        return { id, name, fields } satisfies ImportTemplate;
-      })
-      .filter((template): template is ImportTemplate => Boolean(template));
+/**
+ * API shape:
+ * `{
+ *   templates: [{ id, code, value }],
+ *   records: { id, name, fields: [{ key, name }] }
+ * }`
+ */
+function parseFormattingTemplatePayload(payload: unknown): FormattingTemplatePayload {
+  if (!payload || typeof payload !== 'object') {
+    return { templates: [], records: [], recordsId: '', recordsName: '' };
+  }
+  const root = payload as Record<string, unknown>;
+  const templates = parseTemplateOptions(root.templates);
+
+  let records: ImportTemplateField[] = [];
+  let recordsId = '';
+  let recordsName = '';
+
+  if (Array.isArray(root.records)) {
+    records = parseTemplateFields(root.records);
+  } else if (root.records && typeof root.records === 'object') {
+    const recordsObj = root.records as Record<string, unknown>;
+    recordsId = readTemplateString(recordsObj.id, recordsObj.code);
+    recordsName = readTemplateString(recordsObj.name, recordsObj.value, recordsObj.label, recordsId);
+    records = parseTemplateFields(recordsObj.fields ?? recordsObj.mappings ?? recordsObj.columns);
   }
 
-  if (!payload || typeof payload !== 'object') return [];
-
-  const record = payload as Record<string, unknown>;
-  if (Array.isArray(record.templates)) return parseImportTemplates(record.templates);
-  if (Array.isArray(record.data)) return parseImportTemplates(record.data);
-
-  const nestedFields = Array.isArray(record.fields)
-    ? record.fields
-    : Array.isArray(record.mappings)
-      ? record.mappings
-      : Array.isArray(record.columns)
-        ? record.columns
-        : null;
-  if (nestedFields) {
-    const fields = parseTemplateFields(nestedFields);
-    if (!fields.length) return [];
-    const name = readTemplateString(record.name, record.label, record.title) || 'Formatting template';
-    const id = readTemplateString(record.id, record.template_id, record.templateId, name) || 'template-1';
-    return [{ id, name, fields }];
-  }
-
-  // Dict response: { "loan origination": [{ name, key }, ...] } or { "loan_id": "Loan Id", ... }
-  return Object.entries(record)
-    .map(([templateName, value], index) => {
-      if (Array.isArray(value)) {
-        const fields = parseTemplateFields(value);
-        if (!fields.length) return null;
-        return {
-          id: slugifyTemplateId(templateName) || `template-${index + 1}`,
-          name: templateName,
-          fields,
-        } satisfies ImportTemplate;
-      }
-      if (value && typeof value === 'object' && !Array.isArray(value)) {
-        const fields = Object.entries(value as Record<string, unknown>)
-          .map(([key, label]) => {
-            const fieldKey = readTemplateString(key);
-            if (!fieldKey) return null;
-            return {
-              key: fieldKey,
-              label: readTemplateString(label, fieldKey) || fieldKey,
-            } satisfies ImportTemplateField;
-          })
-          .filter((field): field is ImportTemplateField => Boolean(field));
-        if (!fields.length) return null;
-        return {
-          id: slugifyTemplateId(templateName) || `template-${index + 1}`,
-          name: templateName,
-          fields,
-        } satisfies ImportTemplate;
-      }
-      if (typeof value === 'string' && value.trim()) {
-        return {
-          id: slugifyTemplateId(templateName) || `field-${index + 1}`,
-          name: 'Formatting template',
-          fields: [{ key: templateName, label: value.trim() }],
-        } satisfies ImportTemplate;
-      }
-      return null;
-    })
-    .filter((template): template is ImportTemplate => Boolean(template))
-    .reduce<ImportTemplate[]>((acc, template) => {
-      // Flatten single-field dict entries ({ loan_id: "Loan Id", ... }) into one template.
-      if (template.name === 'Formatting template' && template.fields.length === 1) {
-        const existing = acc.find((item) => item.name === 'Formatting template');
-        if (existing) {
-          existing.fields.push(...template.fields);
-          return acc;
-        }
-      }
-      acc.push(template);
-      return acc;
-    }, []);
-}
-
-function slugifyTemplateId(value: string) {
-  return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  return { templates, records, recordsId, recordsName };
 }
 
 function emptyTemplateKeys(columnCount: number) {
@@ -202,7 +141,19 @@ function emptyTemplateKeys(columnCount: number) {
 function projectStandardPath(project?: Project | null) {
   const standard = project?.ifrsStandard;
   if (!standard) return '';
-  return encodeURIComponent(String(standard.code || standard.value || standard.id || ''));
+  const segment = standard.code || standard.value || (standard.id != null ? String(standard.id) : '');
+  return segment ? encodeURIComponent(segment) : '';
+}
+
+/** Relative path for httpService → `GET /projects/{ifrsStandard}/formatting-template` */
+function formattingTemplateUrl(project?: Project | null) {
+  const standardPath = projectStandardPath(project);
+  if (!standardPath) return '';
+  const projectsBase = (PROJECTS_API_URL || '/projects').replace(/\/+$/, '') || '/projects';
+  const base = /^https?:\/\//i.test(projectsBase) || projectsBase.startsWith('/')
+    ? projectsBase
+    : `/${projectsBase}`;
+  return `${base}/${standardPath}/formatting-template`;
 }
 
 // This is a bad presentation constants should come with no trailing spaces
@@ -461,7 +412,9 @@ export function Workspace() {
     }, 160);
   };
   const importFile = async (file?: File) => {
+
     if (!file) return;
+    alert(JSON.stringify(file));
     if (!projectStore.activeProjectId) {
       setError('Start or select a project before importing a file.');
       setProjectManagerOpen(true);
@@ -483,45 +436,58 @@ export function Workspace() {
       if (!parsed.rows.length || !parsed.columns.length) throw new Error('No rows or columns were found.');
 
       const active = projectStore.projects.find((project) => project.id === projectStore.activeProjectId);
-      const stub = STUB_IMPORT_TEMPLATES;
+      const templateUrl = formattingTemplateUrl(active);
+
       setPendingImport({
+        file,
         dataset: parsed,
         targets: parsed.columns.map((column) => column.name),
         templateKeys: emptyTemplateKeys(parsed.columns.length),
         size: file.size,
-        templates: stub,
-        selectedTemplateId: stub[0]?.id || '',
-        loadingTemplates: true,
+        templates: [],
+        records: [],
+        recordsId: '',
+        recordsName: '',
+        selectedTemplateId: '',
+        loadingTemplates: Boolean(templateUrl),
+        saving: false,
       });
 
-      const standardPath = projectStandardPath(active);
-      if (!standardPath || !PROJECTS_API_URL) {
+      if (!templateUrl) {
+        showErrorPopup('This project has no IFRS standard, so formatting templates cannot be loaded.');
         setPendingImport((old) => old ? { ...old, loadingTemplates: false } : old);
         return;
       }
 
       void httpService
-        .get(`${PROJECTS_API_URL.replace(/\/+$/, '')}/${standardPath}/template`, {
-          notifyError: false,
-          showLoading: false,
-        })
+        .get(templateUrl, { notifyError: true, showLoading: false })
         .then((payload) => {
-          const loaded = parseImportTemplates(payload);
-          const templates = loaded.length ? loaded : stub;
+          const loaded = parseFormattingTemplatePayload(payload);
           setPendingImport((old) => old
             ? {
               ...old,
-              templates,
-              selectedTemplateId: templates.some((item) => item.id === old.selectedTemplateId)
-                ? old.selectedTemplateId
-                : (templates[0]?.id || ''),
+              templates: loaded.templates,
+              records: loaded.records,
+              recordsId: loaded.recordsId,
+              recordsName: loaded.recordsName,
+              selectedTemplateId: loaded.templates[0]?.id ?? '',
+              templateKeys: emptyTemplateKeys(old.dataset.columns.length),
               loadingTemplates: false,
             }
             : old);
         })
-        .catch(() => {
+        .catch((error) => {
+          showErrorPopup(error instanceof Error ? error.message : 'Failed to load formatting templates.');
           setPendingImport((old) => old
-            ? { ...old, templates: stub, selectedTemplateId: stub[0]?.id || '', loadingTemplates: false }
+            ? {
+              ...old,
+              templates: [],
+              records: [],
+              recordsId: '',
+              recordsName: '',
+              selectedTemplateId: '',
+              loadingTemplates: false,
+            }
             : old);
         });
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not read this file.'); }
@@ -530,9 +496,21 @@ export function Workspace() {
   const createProject = () => {
     const name = projectNameInput.trim();
     if (!name || !projectStandardInput) return;
+    const selectedStandard = ifrsStandards.find((standard) =>
+      String(standard.code) === projectStandardInput
+      || String(standard.id) === projectStandardInput
+      || String(standard.value) === projectStandardInput,
+    );
+    const ifrsStandard: IFRS_STANDARD | undefined = selectedStandard
+      ? { id: selectedStandard.id, code: selectedStandard.code, value: selectedStandard.value }
+      : projectStandardInput
+        ? { id: 0, code: projectStandardInput, value: projectStandardInput }
+        : undefined;
     const project: Project = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       name,
-      standard: projectStandardInput,
+      createdAt: new Date().toISOString(),
+      ifrsStandard,
       workspaceId: projectStore.activeWorkspaceId,
       files: [],
     };
@@ -556,12 +534,12 @@ export function Workspace() {
     void httpService
       .post(PROJECTS_API_URL, project)
       .then((res) => {
-        const remote = res && typeof res === 'object' ? (res as Partial<Project>) : null;
+        const remote = parseProject(res, project.workspaceId);
         applyCreated({
           ...project,
-          id: typeof remote?.id === 'string' && remote.id ? remote.id : project.id,
-          name: typeof remote?.name === 'string' && remote.name ? remote.name : project.name,
-          createdAt: typeof remote?.createdAt === 'string' && remote.createdAt ? remote.createdAt : project.createdAt,
+          ...(remote ?? {}),
+          ifrsStandard: remote?.ifrsStandard ?? project.ifrsStandard,
+          files: remote?.files?.length ? remote.files : project.files,
         });
         setProjectManagerOpen(false);
       }, (error) => showErrorPopup(error?.message));
@@ -579,23 +557,20 @@ export function Workspace() {
     setActiveTab('data');
     setProjectManagerOpen(false);
   };
-  const selectedImportTemplate = pendingImport?.templates.find((template) => template.id === pendingImport.selectedTemplateId) ?? null;
-
   const setTemplateKeyForColumn = (columnIndex: number, nextKey: string) => {
     if (!pendingImport) return;
     if (nextKey) {
       const alreadyUsed = pendingImport.templateKeys.some((key, index) => index !== columnIndex && key === nextKey);
       if (alreadyUsed) {
-        const field = selectedImportTemplate?.fields.find((item) => item.key === nextKey);
-        showErrorPopup(`“${field?.label || nextKey}” is already mapped to another Excel column.`);
-        setError(`Formatting-template field “${field?.label || nextKey}” can only be mapped once.`);
+        const field = pendingImport.records.find((item) => item.key === nextKey);
+        showErrorPopup(`“${field?.name || nextKey}” is already mapped to another Excel column.`);
+        setError(`Formatting-template field “${field?.name || nextKey}” can only be mapped once.`);
         return;
       }
     }
     setPendingImport((old) => {
       if (!old) return old;
-      const template = old.templates.find((item) => item.id === old.selectedTemplateId);
-      const field = template?.fields.find((item) => item.key === nextKey);
+      const field = old.records.find((item) => item.key === nextKey);
       return {
         ...old,
         templateKeys: old.templateKeys.map((key, index) => index === columnIndex ? nextKey : key),
@@ -609,8 +584,8 @@ export function Workspace() {
     setError('');
   };
 
-  const confirmImport = () => {
-    if (!pendingImport || !projectStore.activeProjectId) return;
+  const confirmImport = async () => {
+    if (!pendingImport || !projectStore.activeProjectId || pendingImport.saving) return;
     const targets = pendingImport.targets.map((target, index) =>
       (pendingImport.templateKeys[index] || target).trim(),
     );
@@ -624,31 +599,73 @@ export function Workspace() {
       showErrorPopup('Each formatting-template field can only be mapped once.');
       return;
     }
-    const sourceDataset = pendingImport.dataset;
-    const mappedDataset: Dataset = {
-      ...sourceDataset,
-      columns: sourceDataset.columns.map((column, index) => ({ ...column, name: targets[index] })),
-      rows: sourceDataset.rows.map((row) => Object.fromEntries(sourceDataset.columns.map((column, index) => [targets[index], row[column.name]]))),
-    };
+    if (!usedTemplateKeys.length) {
+      setError('Map at least one Excel column to a formatting-template field before saving.');
+      return;
+    }
+
     const project = projectStore.projects.find((item) => item.id === projectStore.activeProjectId);
     if (!project) { setError('Select a project before importing a file.'); return; }
-    const file: ProjectFile = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      name: sourceDataset.name,
-      importedAt: new Date().toISOString(),
-      dataset: mappedDataset,
-      mappings: sourceDataset.columns.map((column, index) => ({
-        source: `${columnLetter(index)} · ${column.name}`,
-        target: targets[index],
-      })),
-    };
-    setProjectStore((old) => ({
-      ...old,
-      activeFileId: file.id,
-      projects: old.projects.map((item) => item.id === project.id ? { ...item, files: [...item.files, file] } : item),
-    }));
-    setSaved({ dataset: mappedDataset, results: [], messages: [] });
-    setAppliedFilter(null); setActiveTab('data'); setPendingImport(null); setError('');
+
+    const keyMapping: Record<string, string> = {};
+    pendingImport.dataset.columns.forEach((column, index) => {
+      const key = pendingImport.templateKeys[index]?.trim();
+      if (key) keyMapping[key] = column.name;
+    });
+
+    const formData = new FormData();
+    formData.append('project_id', project.id);
+    formData.append('column_mapping',JSON.stringify(keyMapping));
+    if (pendingImport.selectedTemplateId) {
+      formData.append('template_id', pendingImport.selectedTemplateId);
+    }
+    if (pendingImport.recordsId) {
+      formData.append('ifrs_format_template', pendingImport.recordsId);
+    }
+    alert(JSON.stringify(pendingImport.file.webkitRelativePath));
+    alert(JSON.stringify(pendingImport.file));
+    formData.append('file_path' ,pendingImport.file.webkitRelativePath);
+    formData.append('file', pendingImport.file, pendingImport.file.name);
+
+    setPendingImport((old) => old ? { ...old, saving: true } : old);
+    setError('');
+
+    try {
+      await httpService.post('/datasets/upload', formData, { notifyError: true });
+
+      const sourceDataset = pendingImport.dataset;
+      const mappedDataset: Dataset = {
+        ...sourceDataset,
+        columns: sourceDataset.columns.map((column, index) => ({ ...column, name: targets[index] })),
+        rows: sourceDataset.rows.map((row) => Object.fromEntries(sourceDataset.columns.map((column, index) => [targets[index], row[column.name]]))),
+      };
+      const projectFile: ProjectFile = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: sourceDataset.name,
+        importedAt: new Date().toISOString(),
+        dataset: mappedDataset,
+        mappings: sourceDataset.columns.map((column, index) => ({
+          source: `${columnLetter(index)} · ${column.name}`,
+          target: targets[index],
+        })),
+      };
+      setProjectStore((old) => ({
+        ...old,
+        activeFileId: projectFile.id,
+        projects: old.projects.map((item) => item.id === project.id
+          ? { ...item, files: [...item.files, projectFile] }
+          : item),
+      }));
+      setSaved({ dataset: mappedDataset, results: [], messages: [] });
+      setAppliedFilter(null);
+      setActiveTab('data');
+      setPendingImport(null);
+      setError('');
+      showSuccessPopup('Dataset uploaded and saved to the project.');
+    } catch (error) {
+      setPendingImport((old) => old ? { ...old, saving: false } : old);
+      setError(error instanceof Error ? error.message.replace(/^HTTP\s+/, '') : 'Failed to upload dataset.');
+    }
   };
   const persistDataset = (nextDataset: Dataset) => {
     setSaved((old) => ({ ...old, dataset: nextDataset }));
@@ -1069,10 +1086,13 @@ export function Workspace() {
           >
             {!pendingImport.templates.length && <option value="">No templates available</option>}
             {pendingImport.templates.map((template) => (
-              <option key={template.id} value={template.id}>{template.name}</option>
+              <option key={template.id} value={template.id}>{template.value}</option>
             ))}
           </select>
           {pendingImport.loadingTemplates && <p className="text-[11px] text-[#64748b]">Loading templates…</p>}
+          {!pendingImport.loadingTemplates && pendingImport.recordsName && (
+            <p className="text-[11px] text-[#64748b]">Mapping fields from <strong>{pendingImport.recordsName}</strong>.</p>
+          )}
         </div>
 
         <div className="mt-5 overflow-x-auto rounded-xl border border-[#d2dfe3]">
@@ -1089,7 +1109,6 @@ export function Workspace() {
             <tbody>
               {pendingImport.dataset.columns.map((column, index) => {
                 const selectedKey = pendingImport.templateKeys[index] || '';
-                const templateFields = selectedImportTemplate?.fields ?? [];
                 return (
                   <tr key={`${index}-${column.name}`} className="border-t border-[#e7edef]">
                     <td className="px-3 py-2 text-xs font-semibold text-[#147b69]">{columnLetter(index)}</td>
@@ -1112,13 +1131,13 @@ export function Workspace() {
                         className="w-full min-w-[180px] rounded-md border border-[#d2dfe3] bg-[#ffffff] px-2.5 py-2 text-xs"
                       >
                         <option value="">Not mapped</option>
-                        {templateFields.map((field) => {
+                        {pendingImport.records.map((field) => {
                           const takenElsewhere = pendingImport.templateKeys.some(
                             (key, keyIndex) => keyIndex !== index && key === field.key,
                           );
                           return (
                             <option key={field.key} value={field.key} disabled={takenElsewhere}>
-                              {field.label}{takenElsewhere ? ' (already mapped)' : ''}
+                              {field.name}{takenElsewhere ? ' (already mapped)' : ''}
                             </option>
                           );
                         })}
@@ -1138,8 +1157,10 @@ export function Workspace() {
         </p>
         {error && <p role="alert" className="mt-3 text-xs text-[#922f27]">{error}</p>}
         <div className="mt-5 flex justify-end gap-2">
-          <button onClick={cancelPendingImport} className="btn-secondary">Cancel</button>
-          <button onClick={confirmImport} className="btn-primary">Save to project</button>
+          <button onClick={cancelPendingImport} disabled={pendingImport.saving} className="btn-secondary disabled:opacity-50">Cancel</button>
+          <button onClick={() => void confirmImport()} disabled={pendingImport.saving || pendingImport.loadingTemplates} className="btn-primary disabled:opacity-50">
+            {pendingImport.saving ? 'Uploading…' : 'Save to project'}
+          </button>
         </div>
       </div>
     </div>}
