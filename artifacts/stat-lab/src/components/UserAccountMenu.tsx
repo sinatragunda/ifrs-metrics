@@ -3,7 +3,8 @@ import { Info, LogOut, UserRound, X } from 'lucide-react';
 import { useClerk } from '@clerk/react';
 import { Link, useLocation } from 'wouter';
 import { useSessionUser } from '@/auth/session';
-import { basePath, clerkEnabled } from '@/auth/clerk-config';
+import { clerkEnabled } from '@/auth/clerk-config';
+import { signOutAndClearTokens } from '@/auth/sign-out';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -23,7 +24,7 @@ function SignOutMenuItem() {
     <DropdownMenuItem
       className="cursor-pointer gap-2 text-[#922f27] focus:bg-[#fdecec] focus:text-[#922f27]"
       onSelect={() => {
-        void signOut({ redirectUrl: `${window.location.origin}${basePath}/sign-in` });
+        void signOutAndClearTokens(signOut);
       }}
     >
       <LogOut size={14} />

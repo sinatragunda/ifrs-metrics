@@ -83,13 +83,43 @@ async function parseBody(response: Response): Promise<unknown> {
 
 export class HttpService {
   private tokenGetter: TokenGetter | null = null;
+  private cachedToken: string | null = null;
+  private sessionId: string | null = null;
 
   get apiUrl() {
     return readApiUrl();
   }
 
+  get hasAuthToken() {
+    return Boolean(this.cachedToken || this.tokenGetter);
+  }
+
+  get currentSessionId() {
+    return this.sessionId;
+  }
+
   setTokenGetter(getter: TokenGetter | null) {
     this.tokenGetter = getter;
+  }
+
+  setSessionId(sessionId: string | null | undefined) {
+    const next = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
+    this.sessionId = next;
+  }
+
+  /** Stores a concrete bearer token and keeps httpService authenticated. */
+  setAuthToken(token: string | null | undefined) {
+    const next = typeof token === 'string' && token.trim() ? token.trim() : null;
+    this.cachedToken = next;
+    if (next) {
+      this.tokenGetter = async () => this.cachedToken;
+    }
+  }
+
+  clearAuthToken() {
+    this.cachedToken = null;
+    this.tokenGetter = null;
+    this.sessionId = null;
   }
 
   async request<T = unknown>(path: string, options: HttpRequestOptions = {}): Promise<T> {
@@ -107,8 +137,12 @@ export class HttpService {
     const performRequest = async (allowAuthRetry: boolean): Promise<T> => {
     const headers = new Headers(headersInit);
 
-      if (auth && this.tokenGetter && !headers.has('Authorization')) {
-        const token = await this.tokenGetter();
+      if (auth && !headers.has('Authorization')) {
+        let token = this.cachedToken;
+        if (!token && this.tokenGetter) {
+          token = (await this.tokenGetter()) || null;
+          if (token) this.cachedToken = token;
+        }
         if (token) headers.set('Authorization', `Bearer ${token}`);
       }
 

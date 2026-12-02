@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FileSpreadsheet, Filter, X } from 'lucide-react';
+import { ArrowDownToLine, FileSpreadsheet, Filter, Upload, X } from 'lucide-react';
 import type { Dataset } from '@/lib/workspace-types';
 
 type DatasetPreviewCardProps = {
@@ -7,9 +7,13 @@ type DatasetPreviewCardProps = {
   visibleRows: Dataset['rows'];
   appliedFilter: { field: string; op: string; value: string } | null;
   resultsCount: number;
+  canUpdateFile?: boolean;
+  updateBusy?: boolean;
   onActiveTabChange: (tab: 'data' | 'results') => void;
   onClearFilter: () => void;
   onDatasetChange: (dataset: Dataset) => void;
+  onUpdateFile?: () => void;
+  onDownload?: () => void;
   onError: (message: string) => void;
 };
 
@@ -18,9 +22,13 @@ export function DatasetPreviewCard({
   visibleRows,
   appliedFilter,
   resultsCount,
+  canUpdateFile = false,
+  updateBusy = false,
   onActiveTabChange,
   onClearFilter,
   onDatasetChange,
+  onUpdateFile,
+  onDownload,
   onError,
 }: DatasetPreviewCardProps) {
   const [editingColumnIndex, setEditingColumnIndex] = useState<number | null>(null);
@@ -129,9 +137,36 @@ export function DatasetPreviewCard({
             </p>
           </div>
         </div>
-        <div className="flex gap-1 rounded-lg bg-[#e7edef] p-1">
-          <button data-testid="tab-data" onClick={() => onActiveTabChange('data')} className="rounded-md bg-[#ffffff] px-3 py-1.5 text-[11px] font-semibold text-[#147b69] shadow-sm">Data</button>
-          <button data-testid="tab-results" onClick={() => onActiveTabChange('results')} className="rounded-md px-3 py-1.5 text-[11px] text-[#64748b] hover:text-[#147b69]">Results {resultsCount > 0 && `(${resultsCount})`}</button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex gap-1 rounded-lg bg-[#e7edef] p-1">
+            <button data-testid="tab-data" onClick={() => onActiveTabChange('data')} className="rounded-md bg-[#ffffff] px-3 py-1.5 text-[11px] font-semibold text-[#147b69] shadow-sm">Data</button>
+            <button data-testid="tab-results" onClick={() => onActiveTabChange('results')} className="rounded-md px-3 py-1.5 text-[11px] text-[#64748b] hover:text-[#147b69]">Results {resultsCount > 0 && `(${resultsCount})`}</button>
+          </div>
+          {onUpdateFile && (
+            <button
+              type="button"
+              data-testid="button-update-file"
+              onClick={onUpdateFile}
+              disabled={!canUpdateFile || updateBusy}
+              className="btn-secondary !px-2.5 !py-1.5 !text-[11px] disabled:opacity-50"
+              title={canUpdateFile ? 'Reupload and replace this dataset file' : 'Open a project file to update it'}
+            >
+              <Upload size={13}/>
+              {updateBusy ? 'Reading…' : 'Update file'}
+            </button>
+          )}
+          {onDownload && (
+            <button
+              type="button"
+              data-testid="button-download-dataset"
+              onClick={onDownload}
+              className="btn-primary !px-2.5 !py-1.5 !text-[11px]"
+              title="Download this dataset as CSV"
+            >
+              <ArrowDownToLine size={13}/>
+              Download
+            </button>
+          )}
         </div>
       </div>
       <div className="fine-grid border-b border-[#e7edef] px-5 py-3">

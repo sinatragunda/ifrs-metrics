@@ -43,11 +43,15 @@ type ImportTemplateField = {
   name: string;
 };
 
+type ImportTemplateRecordGroup = {
+  id: string;
+  name: string;
+  fields: ImportTemplateField[];
+};
+
 type FormattingTemplatePayload = {
   templates: ImportTemplateOption[];
-  records: ImportTemplateField[];
-  recordsId: string;
-  recordsName: string;
+  recordGroups: ImportTemplateRecordGroup[];
 };
 
 type PendingImport = {
@@ -58,12 +62,12 @@ type PendingImport = {
   templateKeys: string[];
   size: number;
   templates: ImportTemplateOption[];
-  records: ImportTemplateField[];
-  recordsId: string;
-  recordsName: string;
+  recordGroups: ImportTemplateRecordGroup[];
   selectedTemplateId: string;
   loadingTemplates: boolean;
   saving: boolean;
+  /** When set, save replaces this existing project file instead of appending. */
+  replaceFileId: string | null;
 };
 
 function readTemplateString(...values: unknown[]) {
@@ -72,6 +76,10 @@ function readTemplateString(...values: unknown[]) {
     if (typeof value === 'number' && Number.isFinite(value)) return String(value);
   }
   return '';
+}
+
+function normalizeTemplateToken(value: string) {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, '');
 }
 
 function parseTemplateOptions(raw: unknown): ImportTemplateOption[] {
@@ -104,34 +112,78 @@ function parseTemplateFields(fieldsRaw: unknown): ImportTemplateField[] {
     .filter((item): item is ImportTemplateField => Boolean(item));
 }
 
+function parseTemplateRecordGroups(raw: unknown): ImportTemplateRecordGroup[] {
+  if (Array.isArray(raw)) {
+    return raw
+      .map((item, index) => {
+        if (!item || typeof item !== 'object') return null;
+        const record = item as Record<string, unknown>;
+        const fields = parseTemplateFields(record.fields ?? record.mappings ?? record.columns);
+        // Flat field objects without a nested fields array are not record groups.
+        if (!fields.length && (record.key || record.name) && !record.fields) return null;
+        const id = readTemplateString(record.id, record.code) || `records-${index + 1}`;
+        const name = readTemplateString(record.name, record.value, record.label, id) || id;
+        return { id, name, fields } satisfies ImportTemplateRecordGroup;
+      })
+      .filter((item): item is ImportTemplateRecordGroup => Boolean(item));
+  }
+
+  if (raw && typeof raw === 'object') {
+    const record = raw as Record<string, unknown>;
+    const fields = parseTemplateFields(record.fields ?? record.mappings ?? record.columns);
+    const id = readTemplateString(record.id, record.code) || 'records-1';
+    const name = readTemplateString(record.name, record.value, record.label, id) || id;
+    return [{ id, name, fields }];
+  }
+
+  return [];
+}
+
+function resolveRecordGroup(
+  selectedTemplateId: string,
+  templates: ImportTemplateOption[],
+  recordGroups: ImportTemplateRecordGroup[],
+): ImportTemplateRecordGroup | null {
+  if (!recordGroups.length) return null;
+  const templateIndex = templates.findIndex((template) => template.id === selectedTemplateId);
+  const template = templateIndex >= 0 ? templates[templateIndex] : null;
+  if (!template) return recordGroups[0] ?? null;
+
+  const codeToken = normalizeTemplateToken(template.code);
+  const valueToken = normalizeTemplateToken(template.value);
+  const matched = recordGroups.find((group) => {
+    const idToken = normalizeTemplateToken(group.id);
+    const nameToken = normalizeTemplateToken(group.name);
+    return (
+      idToken === codeToken
+      || nameToken === valueToken
+      || idToken.replace(/s$/, '') === codeToken.replace(/s$/, '')
+      || nameToken.replace(/s$/, '') === valueToken.replace(/s$/, '')
+      || idToken.includes(codeToken)
+      || codeToken.includes(idToken)
+    );
+  });
+  if (matched) return matched;
+  if (templateIndex >= 0 && templateIndex < recordGroups.length) return recordGroups[templateIndex];
+  return recordGroups[0] ?? null;
+}
+
 /**
  * API shape:
  * `{
  *   templates: [{ id, code, value }],
- *   records: { id, name, fields: [{ key, name }] }
+ *   records: [{ id, name, fields: [{ key, name }] }]
  * }`
  */
 function parseFormattingTemplatePayload(payload: unknown): FormattingTemplatePayload {
   if (!payload || typeof payload !== 'object') {
-    return { templates: [], records: [], recordsId: '', recordsName: '' };
+    return { templates: [], recordGroups: [] };
   }
   const root = payload as Record<string, unknown>;
-  const templates = parseTemplateOptions(root.templates);
-
-  let records: ImportTemplateField[] = [];
-  let recordsId = '';
-  let recordsName = '';
-
-  if (Array.isArray(root.records)) {
-    records = parseTemplateFields(root.records);
-  } else if (root.records && typeof root.records === 'object') {
-    const recordsObj = root.records as Record<string, unknown>;
-    recordsId = readTemplateString(recordsObj.id, recordsObj.code);
-    recordsName = readTemplateString(recordsObj.name, recordsObj.value, recordsObj.label, recordsId);
-    records = parseTemplateFields(recordsObj.fields ?? recordsObj.mappings ?? recordsObj.columns);
-  }
-
-  return { templates, records, recordsId, recordsName };
+  return {
+    templates: parseTemplateOptions(root.templates),
+    recordGroups: parseTemplateRecordGroups(root.records),
+  };
 }
 
 function emptyTemplateKeys(columnCount: number) {
@@ -217,11 +269,23 @@ export function Workspace() {
     projectStore.activeProjectId ? [projectStore.activeProjectId] : [],
   );
   const fileRef = useRef<HTMLInputElement>(null);
+  const importIntentRef = useRef<'new' | 'replace'>('new');
   const chatRef = useRef<HTMLDivElement>(null);
 
   const cancelPendingImport = () => {
     setPendingImport(null);
     setError('');
+    importIntentRef.current = 'new';
+  };
+
+  const startReupload = () => {
+    if (!projectStore.activeProjectId || !projectStore.activeFileId) {
+      setError('Open a project file before updating it.');
+      setProjectManagerOpen(true);
+      return;
+    }
+    importIntentRef.current = 'replace';
+    fileRef.current?.click();
   };
 
     useEffect(() => {
@@ -412,14 +476,15 @@ export function Workspace() {
     }, 160);
   };
   const importFile = async (file?: File) => {
-
     if (!file) return;
-    alert(JSON.stringify(file));
     if (!projectStore.activeProjectId) {
       setError('Start or select a project before importing a file.');
       setProjectManagerOpen(true);
+      importIntentRef.current = 'new';
       return;
     }
+    const replaceFileId = importIntentRef.current === 'replace' ? projectStore.activeFileId : null;
+    importIntentRef.current = 'new';
     setUploadBusy(true); setError('');
     try {
       let parsed: Dataset;
@@ -445,12 +510,11 @@ export function Workspace() {
         templateKeys: emptyTemplateKeys(parsed.columns.length),
         size: file.size,
         templates: [],
-        records: [],
-        recordsId: '',
-        recordsName: '',
+        recordGroups: [],
         selectedTemplateId: '',
         loadingTemplates: Boolean(templateUrl),
         saving: false,
+        replaceFileId,
       });
 
       if (!templateUrl) {
@@ -467,9 +531,7 @@ export function Workspace() {
             ? {
               ...old,
               templates: loaded.templates,
-              records: loaded.records,
-              recordsId: loaded.recordsId,
-              recordsName: loaded.recordsName,
+              recordGroups: loaded.recordGroups,
               selectedTemplateId: loaded.templates[0]?.id ?? '',
               templateKeys: emptyTemplateKeys(old.dataset.columns.length),
               loadingTemplates: false,
@@ -482,9 +544,7 @@ export function Workspace() {
             ? {
               ...old,
               templates: [],
-              records: [],
-              recordsId: '',
-              recordsName: '',
+              recordGroups: [],
               selectedTemplateId: '',
               loadingTemplates: false,
             }
@@ -557,12 +617,17 @@ export function Workspace() {
     setActiveTab('data');
     setProjectManagerOpen(false);
   };
+  const activeImportRecordGroup = pendingImport
+    ? resolveRecordGroup(pendingImport.selectedTemplateId, pendingImport.templates, pendingImport.recordGroups)
+    : null;
+  const activeImportFields = activeImportRecordGroup?.fields ?? [];
+
   const setTemplateKeyForColumn = (columnIndex: number, nextKey: string) => {
     if (!pendingImport) return;
     if (nextKey) {
       const alreadyUsed = pendingImport.templateKeys.some((key, index) => index !== columnIndex && key === nextKey);
       if (alreadyUsed) {
-        const field = pendingImport.records.find((item) => item.key === nextKey);
+        const field = activeImportFields.find((item) => item.key === nextKey);
         showErrorPopup(`“${field?.name || nextKey}” is already mapped to another Excel column.`);
         setError(`Formatting-template field “${field?.name || nextKey}” can only be mapped once.`);
         return;
@@ -570,15 +635,9 @@ export function Workspace() {
     }
     setPendingImport((old) => {
       if (!old) return old;
-      const field = old.records.find((item) => item.key === nextKey);
       return {
         ...old,
         templateKeys: old.templateKeys.map((key, index) => index === columnIndex ? nextKey : key),
-        targets: old.targets.map((target, index) =>
-          index === columnIndex && nextKey
-            ? (field?.key || nextKey)
-            : target,
-        ),
       };
     });
     setError('');
@@ -586,8 +645,9 @@ export function Workspace() {
 
   const confirmImport = async () => {
     if (!pendingImport || !projectStore.activeProjectId || pendingImport.saving) return;
+    // Keep project-field names as the original file headers (not formatting-template keys).
     const targets = pendingImport.targets.map((target, index) =>
-      (pendingImport.templateKeys[index] || target).trim(),
+      (target.trim() || pendingImport.dataset.columns[index]?.name || '').trim(),
     );
     if (targets.some((target) => !target) || new Set(targets.map((target) => target.toLowerCase())).size !== targets.length) {
       setError('Each mapped field needs a unique, non-empty name.');
@@ -607,24 +667,29 @@ export function Workspace() {
     const project = projectStore.projects.find((item) => item.id === projectStore.activeProjectId);
     if (!project) { setError('Select a project before importing a file.'); return; }
 
+    const selectedGroup = resolveRecordGroup(
+      pendingImport.selectedTemplateId,
+      pendingImport.templates,
+      pendingImport.recordGroups,
+    );
     const keyMapping: Record<string, string> = {};
-    pendingImport.dataset.columns.forEach((column, index) => {
+    pendingImport.dataset.columns.forEach((_column, index) => {
       const key = pendingImport.templateKeys[index]?.trim();
-      if (key) keyMapping[key] = column.name;
+      if (!key) return;
+      // Excel column symbol only (a, b, c, …) — not header names.
+      const symbol = columnLetter(index).replace(/^Column\s+/i, '').toLowerCase();
+      keyMapping[key] = symbol;
     });
 
     const formData = new FormData();
     formData.append('project_id', project.id);
-    formData.append('column_mapping',JSON.stringify(keyMapping));
+    formData.append('column_mapping', JSON.stringify(keyMapping));
     if (pendingImport.selectedTemplateId) {
       formData.append('template_id', pendingImport.selectedTemplateId);
     }
-    if (pendingImport.recordsId) {
-      formData.append('ifrs_format_template', pendingImport.recordsId);
+    if (selectedGroup?.id) {
+      formData.append('ifrs_format_template', selectedGroup.id);
     }
-    alert(JSON.stringify(pendingImport.file.webkitRelativePath));
-    alert(JSON.stringify(pendingImport.file));
-    formData.append('file_path' ,pendingImport.file.webkitRelativePath);
     formData.append('file', pendingImport.file, pendingImport.file.name);
 
     setPendingImport((old) => old ? { ...old, saving: true } : old);
@@ -639,29 +704,41 @@ export function Workspace() {
         columns: sourceDataset.columns.map((column, index) => ({ ...column, name: targets[index] })),
         rows: sourceDataset.rows.map((row) => Object.fromEntries(sourceDataset.columns.map((column, index) => [targets[index], row[column.name]]))),
       };
+      const mappings = sourceDataset.columns.map((column, index) => ({
+        source: `${columnLetter(index)} · ${column.name}`,
+        target: targets[index],
+      }));
+      const replacing = Boolean(pendingImport.replaceFileId);
       const projectFile: ProjectFile = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        id: pendingImport.replaceFileId || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         name: sourceDataset.name,
         importedAt: new Date().toISOString(),
         dataset: mappedDataset,
-        mappings: sourceDataset.columns.map((column, index) => ({
-          source: `${columnLetter(index)} · ${column.name}`,
-          target: targets[index],
-        })),
+        mappings,
       };
       setProjectStore((old) => ({
         ...old,
         activeFileId: projectFile.id,
-        projects: old.projects.map((item) => item.id === project.id
-          ? { ...item, files: [...item.files, projectFile] }
-          : item),
+        projects: old.projects.map((item) => {
+          if (item.id !== project.id) return item;
+          if (pendingImport.replaceFileId) {
+            const exists = item.files.some((file) => file.id === pendingImport.replaceFileId);
+            return {
+              ...item,
+              files: exists
+                ? item.files.map((file) => file.id === pendingImport.replaceFileId ? projectFile : file)
+                : [...item.files, projectFile],
+            };
+          }
+          return { ...item, files: [...item.files, projectFile] };
+        }),
       }));
       setSaved({ dataset: mappedDataset, results: [], messages: [] });
       setAppliedFilter(null);
       setActiveTab('data');
       setPendingImport(null);
       setError('');
-      showSuccessPopup('Dataset uploaded and saved to the project.');
+      showSuccessPopup(replacing ? 'Dataset file updated.' : 'Dataset uploaded and saved to the project.');
     } catch (error) {
       setPendingImport((old) => old ? { ...old, saving: false } : old);
       setError(error instanceof Error ? error.message.replace(/^HTTP\s+/, '') : 'Failed to upload dataset.');
@@ -886,7 +963,11 @@ export function Workspace() {
             <span className="hidden items-center gap-1.5 rounded-full border border-[#9bbeb7] bg-[#dcece8] px-2.5 py-1 text-[10px] font-semibold text-[#095e55] sm:flex"><span className="h-1.5 w-1.5 rounded-full bg-[#147b69]"/> Browser session</span>
             <button onClick={() => setProjectManagerOpen(true)} className="btn-secondary"><FolderOpen size={14}/><span className="hidden sm:inline">Projects</span></button>
             <input ref={fileRef} type="file" accept=".csv,.tsv,.xlsx,.xls,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" className="hidden" data-testid="input-file" onChange={(e) => void importFile(e.target.files?.[0])}/>
-            <button data-testid="button-import" onClick={() => activeProject ? fileRef.current?.click() : setProjectManagerOpen(true)} disabled={uploadBusy} className="btn-secondary disabled:opacity-60"><Upload size={14}/><span className="hidden sm:inline">{uploadBusy ? 'Reading…' : 'Import data'}</span></button>
+            <button data-testid="button-import" onClick={() => {
+              if (!activeProject) { setProjectManagerOpen(true); return; }
+              importIntentRef.current = 'new';
+              fileRef.current?.click();
+            }} disabled={uploadBusy} className="btn-secondary disabled:opacity-60"><Upload size={14}/><span className="hidden sm:inline">{uploadBusy ? 'Reading…' : 'Import data'}</span></button>
             <button data-testid="button-export" onClick={exportCsv} className="btn-primary"><ArrowDownToLine size={14}/><span className="hidden sm:inline">Export CSV</span></button>
             <UserAccountMenu />
           </div>
@@ -930,9 +1011,13 @@ export function Workspace() {
                 visibleRows={visibleRows}
                 appliedFilter={appliedFilter}
                 resultsCount={results.length}
+                canUpdateFile={Boolean(projectStore.activeProjectId && projectStore.activeFileId)}
+                updateBusy={uploadBusy}
                 onActiveTabChange={setActiveTab}
                 onClearFilter={() => setAppliedFilter(null)}
                 onDatasetChange={persistDataset}
+                onUpdateFile={startReupload}
+                onDownload={exportCsv}
                 onError={setError}
               />
 
@@ -1045,7 +1130,7 @@ export function Workspace() {
           </section>
           <section className="rounded-xl border border-[#d2dfe3] p-3">
             <div className="mb-2 flex items-center justify-between gap-2"><h3 className="truncate text-[10px] font-bold uppercase tracking-[.12em] text-[#64748b]">{activeProject?.name ?? 'Project files'}</h3>
-              {activeProject && <button onClick={() => { setProjectManagerOpen(false); fileRef.current?.click(); }} className="btn-primary !px-2.5 !py-1.5 !text-[10px] shrink-0"><Upload size={12}/> Import file</button>}
+              {activeProject && <button onClick={() => { setProjectManagerOpen(false); importIntentRef.current = 'new'; fileRef.current?.click(); }} className="btn-primary !px-2.5 !py-1.5 !text-[10px] shrink-0"><Upload size={12}/> Import file</button>}
             </div>
             {!activeProject && <p className="p-2 text-xs text-[#64748b]">Select or create a project to view its files.</p>}
             {activeProject && !activeProject.files.length && <p className="p-2 text-xs text-[#64748b]">This folder is empty. Import a CSV, TSV, or Excel file.</p>}
@@ -1058,7 +1143,9 @@ export function Workspace() {
       <div className="stat-card max-h-[90dvh] w-full max-w-5xl overflow-y-auto p-5 sm:p-7">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#147b69]">Import to {activeProject?.name}</p>
+            <p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#147b69]">
+              {pendingImport.replaceFileId ? 'Update file in' : 'Import to'} {activeProject?.name}
+            </p>
             <h2 id="mapping-title" className="mt-1 text-xl font-bold text-[#142a3d]">Map your columns</h2>
             <p className="mt-1 text-xs text-[#64748b]">{pendingImport.dataset.name} · {pendingImport.dataset.rows.length} rows · edit field names to match your project.</p>
           </div>
@@ -1090,8 +1177,8 @@ export function Workspace() {
             ))}
           </select>
           {pendingImport.loadingTemplates && <p className="text-[11px] text-[#64748b]">Loading templates…</p>}
-          {!pendingImport.loadingTemplates && pendingImport.recordsName && (
-            <p className="text-[11px] text-[#64748b]">Mapping fields from <strong>{pendingImport.recordsName}</strong>.</p>
+          {!pendingImport.loadingTemplates && activeImportRecordGroup && (
+            <p className="text-[11px] text-[#64748b]">Mapping fields from <strong>{activeImportRecordGroup.name}</strong>.</p>
           )}
         </div>
 
@@ -1131,7 +1218,7 @@ export function Workspace() {
                         className="w-full min-w-[180px] rounded-md border border-[#d2dfe3] bg-[#ffffff] px-2.5 py-2 text-xs"
                       >
                         <option value="">Not mapped</option>
-                        {pendingImport.records.map((field) => {
+                        {activeImportFields.map((field) => {
                           const takenElsewhere = pendingImport.templateKeys.some(
                             (key, keyIndex) => keyIndex !== index && key === field.key,
                           );
@@ -1159,7 +1246,11 @@ export function Workspace() {
         <div className="mt-5 flex justify-end gap-2">
           <button onClick={cancelPendingImport} disabled={pendingImport.saving} className="btn-secondary disabled:opacity-50">Cancel</button>
           <button onClick={() => void confirmImport()} disabled={pendingImport.saving || pendingImport.loadingTemplates} className="btn-primary disabled:opacity-50">
-            {pendingImport.saving ? 'Uploading…' : 'Save to project'}
+            {pendingImport.saving
+              ? 'Uploading…'
+              : pendingImport.replaceFileId
+                ? 'Update file'
+                : 'Save to project'}
           </button>
         </div>
       </div>

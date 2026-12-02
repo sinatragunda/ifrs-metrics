@@ -11,6 +11,12 @@ interface ImportMetaEnv {
   readonly VITE_INVITATION_API_URL: string;
   readonly VITE_WORKSPACE_API_URL: string;
   readonly VITE_USERS_API_URL: string;
+  readonly VITE_PAYMENTS_MODE: string;
+  readonly VITE_PF_LIVE_PAYMENTS_API_KEY: string;
+  readonly VITE_PF_TEST_PAYMENTS_API_KEY: string;
+  readonly VITE_DEFAULT_SUCCESS_URL: string;
+  readonly VITE_DEFAULT_ERROR_URL: string;
+
 }
 
 interface ImportMeta {

@@ -1,10 +1,12 @@
-import { useEffect, type ReactNode } from 'react';
-import { SignIn, SignUp, useAuth, useClerk, useUser } from '@clerk/react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { SignIn, SignUp, useAuth, useClerk, useSession, useUser } from '@clerk/react';
 import { Show } from '@clerk/react';
 import { Link, Redirect, useSearch } from 'wouter';
 import IfrsMetrics from '@/pages/IfrsMetrics';
+import { bindHttpServiceAuth } from '@/auth/bind-http-auth';
 import { basePath } from '@/auth/clerk-config';
 import { SessionUserContext, type SessionUser } from '@/auth/session';
+import { signOutAndClearTokens } from '@/auth/sign-out';
 import { httpService } from '@/lib/http-service';
 import { readInvitationMember } from '@/lib/workspace-members';
 
@@ -18,9 +20,63 @@ function authRedirectUrl() {
   return `${basePath}/workspace`;
 }
 
+function workspaceRedirectPath() {
+  const redirect = authRedirectUrl();
+  return redirect.startsWith(basePath) ? redirect.slice(basePath.length) || '/workspace' : redirect;
+}
+
 export function SignInPage() {
   const redirect = authRedirectUrl();
-  return <div className="flex min-h-[100dvh] items-center justify-center bg-[#eef4f6] px-4"><SignIn routing="path" path={`${basePath}/sign-in`} signUpUrl={`${basePath}/sign-up`} forceRedirectUrl={redirect} signUpForceRedirectUrl={redirect}/></div>;
+  const { isLoaded, isSignedIn, getToken } = useAuth();
+  const { session } = useSession();
+  const sessionId = session?.id ?? null;
+  const [tokenReady, setTokenReady] = useState(false);
+
+  useEffect(() => {
+    if (!isLoaded || !isSignedIn) {
+      setTokenReady(false);
+      return;
+    }
+    let cancelled = false;
+    void bindHttpServiceAuth(getToken, { sessionId }).then((token) => {
+      if (cancelled) return;
+      setTokenReady(Boolean(token) || httpService.hasAuthToken);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoaded, isSignedIn, getToken, sessionId]);
+
+  if (!isLoaded) {
+    return (
+      <div className="flex min-h-[100dvh] items-center justify-center bg-[#eef4f6] px-4">
+        <p className="text-sm text-[#64748b]">Loading…</p>
+      </div>
+    );
+  }
+
+  if (isSignedIn) {
+    if (!tokenReady) {
+      return (
+        <div className="flex min-h-[100dvh] items-center justify-center bg-[#eef4f6] px-4">
+          <p className="text-sm text-[#64748b]">Preparing your session…</p>
+        </div>
+      );
+    }
+    return <Redirect to={workspaceRedirectPath()} />;
+  }
+
+  return (
+    <div className="flex min-h-[100dvh] items-center justify-center bg-[#eef4f6] px-4">
+      <SignIn
+        routing="path"
+        path={`${basePath}/sign-in`}
+        signUpUrl={`${basePath}/sign-up`}
+        forceRedirectUrl={redirect}
+        signUpForceRedirectUrl={redirect}
+      />
+    </div>
+  );
 }
 
 export function SignUpPage() {
@@ -42,7 +98,7 @@ export function SignUpPage() {
     // Invitation accept needs a fresh sign-up for the invited email.
     const next = new URLSearchParams({ fromInvitation: '1' });
     if (emailAddress) next.set('email', emailAddress);
-    void signOut({ redirectUrl: `${window.location.origin}${basePath}/sign-up?${next}` });
+    void signOutAndClearTokens(signOut, `${window.location.origin}${basePath}/sign-up?${next}`);
   }, [isLoaded, fromInvitation, isSignedIn, signOut, emailAddress]);
 
   if (!isLoaded || (fromInvitation && isSignedIn)) {
@@ -77,12 +133,44 @@ export function SignUpPage() {
 
 export function ClerkSessionBridge({ children }: { children: ReactNode }) {
   const { user } = useUser();
-  const { getToken } = useAuth();
+  const { getToken, isLoaded, isSignedIn } = useAuth();
+  const { session } = useSession();
+  const sessionId = session?.id ?? null;
+  const [authReady, setAuthReady] = useState(false);
+
+  // Bind synchronously so child effects that fire API calls already see a getter.
+  if (isLoaded && isSignedIn) {
+    httpService.setTokenGetter(() => getToken());
+    if (sessionId) httpService.setSessionId(sessionId);
+  } else if (isLoaded && !isSignedIn) {
+    httpService.clearAuthToken();
+  }
 
   useEffect(() => {
-    httpService.setTokenGetter(() => getToken());
-    return () => httpService.setTokenGetter(null);
-  }, [getToken]);
+    if (!isLoaded) {
+      setAuthReady(false);
+      return;
+    }
+    if (!isSignedIn) {
+      httpService.clearAuthToken();
+      setAuthReady(true);
+      return;
+    }
+
+    let cancelled = false;
+    setAuthReady(false);
+    void bindHttpServiceAuth(getToken, { sessionId }).then((token) => {
+      if (cancelled) return;
+      // Allow the app through once we have a concrete token (or keep waiting on next getToken change).
+      setAuthReady(Boolean(token) || httpService.hasAuthToken);
+    });
+
+    return () => {
+      cancelled = true;
+      // Do not clear here — cleanup on getToken identity churn was wiping auth.
+      // Tokens are cleared only when isSignedIn becomes false (above) or on sign-out.
+    };
+  }, [getToken, isLoaded, isSignedIn, sessionId]);
 
   const sessionUser: SessionUser = user
     ? {
@@ -93,6 +181,17 @@ export function ClerkSessionBridge({ children }: { children: ReactNode }) {
           : null,
       }
     : null;
+
+  if (!isLoaded || (isSignedIn && !authReady)) {
+    return (
+      <SessionUserContext.Provider value={sessionUser}>
+        <div className="grid min-h-[100dvh] place-items-center bg-[#eef4f6] px-4 text-sm text-[#64748b]">
+          {isLoaded ? 'Preparing your session…' : 'Loading…'}
+        </div>
+      </SessionUserContext.Provider>
+    );
+  }
+
   return <SessionUserContext.Provider value={sessionUser}>{children}</SessionUserContext.Provider>;
 }
 

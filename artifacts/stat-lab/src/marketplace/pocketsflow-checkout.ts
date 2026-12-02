@@ -1,9 +1,19 @@
 import { Pocketsflow } from "pocketsflow";
 import type { CartItem } from "./types";
 
-const DEFAULT_API_KEY = "pk_live_9721d286f4f0f43a64e5c5fe76c3a241ce850d277d161446";
-const DEFAULT_SUCCESS_URL = "https://hardy-poise-hybrid.ngrok-free.dev/payments/success";
-const DEFAULT_CANCEL_URL = "https://hardy-poise-hybrid.ngrok-free.dev/payments/error";
+
+
+
+const PF_MODE = import.meta.env.VITE_PAYMENTS_MODE;
+
+let DEFAULT_API_KEY: string = String(import.meta.env.VITE_PF_TEST_PAYMENTS_API_KEY);
+
+if (PF_MODE !== 'test') {
+    DEFAULT_API_KEY = String(import.meta.env.VITE_PF_LIVE_PAYMENTS_API_KEY);
+}
+
+const DEFAULT_SUCCESS_URL = String(import.meta.env.VITE_DEFAULT_SUCCESS_URL);
+const DEFAULT_ERROR_URL = String(import.meta.env.VITE_DEFAULT_ERROR_URL);
 
 function env(name: string, fallback: string) {
   const value = import.meta.env[name];
@@ -19,23 +29,24 @@ export async function startPocketsflowCheckout(
     throw new Error("Add a paid item before starting Pocketsflow checkout.");
   }
 
-  const apiKey = env("VITE_POCKETSFLOW_API_KEY", DEFAULT_API_KEY);
-  const successUrl = env("VITE_POCKETSFLOW_SUCCESS_URL", DEFAULT_SUCCESS_URL);
-  const cancelUrl = env("VITE_POCKETSFLOW_CANCEL_URL", DEFAULT_CANCEL_URL);
+  const apiKey = DEFAULT_API_KEY;
+  const successUrl = DEFAULT_SUCCESS_URL;
+  const cancelUrl = DEFAULT_ERROR_URL;
 
   const pf = new Pocketsflow({ apiKey });
   const checkoutId = crypto.randomUUID().slice(0, 8);
-  const lines = cartItems
-    .map((item) => `${item.serviceId}:${item.tierName}:${item.price}${item.period}`)
-    .join("|");
-  // Keep serialized Pocketsflow metadata under 500 characters.
-  const metadataBudget = 500;
-  let note = `id=${checkoutId};amt=${total.toFixed(2)};n=${cartItems.length};${lines}`;
-  let metadata: Record<string, string> = { note };
-  while (JSON.stringify(metadata).length > metadataBudget && note.length > 24) {
-    note = `${note.slice(0, Math.max(24, note.length - 24))}...`;
-    metadata = { note };
-  }
+  const metadata: Record<string, unknown> = {
+    checkoutId : checkoutId,
+    amount: total,
+    item_count: cartItems.length,
+    items: cartItems.map((item) => ({
+      id: item.serviceId,
+      price: item.price,
+      period: item.period
+    })),
+  };
+
+  console.log(JSON.stringify(metadata, null, 2));
 
   const subscription = await pf.subscriptionOffers.create({
     frequency: "monthly",

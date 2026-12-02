@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Show, useClerk, useUser } from '@clerk/react';
 import { ArrowDownToLine, X } from 'lucide-react';
 import { Link, Redirect } from 'wouter';
-import { basePath } from '@/auth/clerk-config';
+import { signOutAndClearTokens } from '@/auth/sign-out';
 import { latestProjectActivity } from '@/pages/WorkspaceHome';
 import { type Project, type ProjectStore } from '@/lib/workspace-types';
 
@@ -52,7 +52,7 @@ export function AccountProjectsPage() {
             <div className="flex items-center gap-1.5">
               <span className="rounded-[3px] border border-[#d2dfe3] px-1.5 py-1 text-[9px] font-bold uppercase tracking-[.06em] text-[#64748b]">Local session</span>
               <Link href="/workspace/app" className="btn-primary !px-2 !py-1 !text-[10px]">Workspace</Link>
-              <button type="button" onClick={() => void signOut({ redirectUrl: `${window.location.origin}${basePath}/sign-in` })} className="btn-secondary !px-2 !py-1 !text-[10px]">Sign out</button>
+              <button type="button" onClick={() => void signOutAndClearTokens(signOut)} className="btn-secondary !px-2 !py-1 !text-[10px]">Sign out</button>
             </div>
           </div>
 
