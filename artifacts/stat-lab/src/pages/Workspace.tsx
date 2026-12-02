@@ -591,8 +591,10 @@ export function Workspace() {
       return;
     }
 
+    const projectRequest = {...project ,'ifrsStandard' : ifrsStandard?.code};
+
     void httpService
-      .post(PROJECTS_API_URL, project)
+      .post(PROJECTS_API_URL, projectRequest)
       .then((res) => {
         const remote = parseProject(res, project.workspaceId);
         applyCreated({

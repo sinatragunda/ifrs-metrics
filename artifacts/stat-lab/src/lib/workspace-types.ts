@@ -46,6 +46,11 @@ export type Project = {
     ownerName?: string;
     files: ProjectFile[];
 };
+export type ProjectRequest = {
+    name: string;
+    standard?: IFRS_STANDARD;
+    workspaceId?: string;
+};
 
 export type WorkspaceRecord = {
     id?: number;

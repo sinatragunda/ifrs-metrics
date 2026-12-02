@@ -43,8 +43,18 @@ export class HttpError extends Error {
     this.statusText = response.statusText;
     this.data = data;
     this.url = url;
-    this.requireLogin = data?.requireLogin ?? false;
+    this.requireLogin = response.status === 401 || readsRequireLogin(data);
   }
+}
+
+function readsRequireLogin(data: unknown): boolean {
+  if (!data || typeof data !== 'object') {
+    return typeof data === 'string' && /require[_ ]?login/i.test(data);
+  }
+  const record = data as Record<string, unknown>;
+  if (record.requireLogin === true || record.require_login === true) return true;
+  const markers = [record.errors, record.message, record.error, record.code];
+  return markers.some((value) => typeof value === 'string' && /require[_ ]?login/i.test(value));
 }
 
 function readApiUrl() {
