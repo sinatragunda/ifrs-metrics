@@ -42,6 +42,7 @@ export function DatasetPreviewCard({
   };
 
   const startColumnEdit = (columnIndex: number) => {
+    if (!canUpdateFile) return;
     setEditingCell(null);
     setEditingColumnIndex(columnIndex);
     setEditValue(dataset.columns[columnIndex]?.name ?? '');
@@ -81,6 +82,7 @@ export function DatasetPreviewCard({
   };
 
   const startCellEdit = (rowIndex: number, columnName: string) => {
+    if (!canUpdateFile) return;
     setEditingColumnIndex(null);
     setEditingCell({ rowIndex, columnName });
     const value = visibleRows[rowIndex]?.[columnName];
@@ -200,7 +202,12 @@ export function DatasetPreviewCard({
                         className="w-full rounded border border-[#b9cbd1] bg-white px-2 py-1 text-[11px] font-semibold uppercase tracking-[.08em] text-[#142a3d]"
                       />
                     ) : (
-                      <button type="button" onDoubleClick={() => startColumnEdit(columnIndex)} className="cursor-text text-left">
+                      <button
+                        type="button"
+                        onDoubleClick={() => startColumnEdit(columnIndex)}
+                        className={`text-left ${canUpdateFile ? 'cursor-text' : 'cursor-default'}`}
+                        title={canUpdateFile ? 'Double-click to rename' : undefined}
+                      >
                         {column.name}
                       </button>
                     )}
@@ -228,7 +235,12 @@ export function DatasetPreviewCard({
                             className="w-full rounded border border-[#b9cbd1] bg-white px-2 py-1 text-xs text-[#142a3d]"
                           />
                         ) : (
-                          <button type="button" onDoubleClick={() => startCellEdit(rowIndex, column.name)} className="w-full cursor-text text-left">
+                          <button
+                            type="button"
+                            onDoubleClick={() => startCellEdit(rowIndex, column.name)}
+                            className={`w-full text-left ${canUpdateFile ? 'cursor-text' : 'cursor-default'}`}
+                            title={canUpdateFile ? 'Double-click to edit' : undefined}
+                          >
                             {row[column.name] === null ? <span className="text-[#94a3b8]">Missing</span> : String(row[column.name])}
                           </button>
                         )}

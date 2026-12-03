@@ -85,7 +85,7 @@ export function SignUpPage() {
   const { signOut } = useClerk();
   const redirect = authRedirectUrl();
   const params = new URLSearchParams(search);
-  const unsafeParams = params.get('unsafe-metadata');
+  const unsafeParams = params.get('unsafe_metadata');
   const unsafeMetadata: SignUpUnsafeMetadata = unsafeParams ? JSON.parse(unsafeParams) : {};
   const fromInvitation = params.get('fromInvitation') === '1';
   const invitation = readInvitationMember();
@@ -98,7 +98,12 @@ export function SignUpPage() {
     // Invitation accept needs a fresh sign-up for the invited email.
     const next = new URLSearchParams({ fromInvitation: '1' });
     if (emailAddress) next.set('email', emailAddress);
-    void signOutAndClearTokens(signOut, `${window.location.origin}${basePath}/sign-up?${next}`);
+    alert("is there any unsafe data ? "+JSON.stringify(unsafeMetadata));
+    void signOutAndClearTokens(
+      signOut,
+      `${window.location.origin}${basePath}/sign-up?${next}`,
+      { preserveInvitation: true },
+    );
   }, [isLoaded, fromInvitation, isSignedIn, signOut, emailAddress]);
 
   if (!isLoaded || (fromInvitation && isSignedIn)) {

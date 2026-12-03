@@ -11,17 +11,22 @@ export const DUMMY_WORKSPACE_SCOPES: WorkspaceScope[] = [
   {
     id: 'viewer',
     name: 'Viewer',
-    description: 'Can open shared projects and review files. Cannot edit or invite.',
+    description: 'Can open projects and review files. Cannot upload, run, create, or invite.',
   },
   {
     id: 'editor',
     name: 'Editor',
-    description: 'Can import data, edit project files, and run analyses in shared projects.',
+    description: 'Can upload/update datasets and run analyses. Cannot create projects or invite.',
+  },
+  {
+    id: 'read_write',
+    name: 'Read / write',
+    description: 'Can create projects, upload datasets, and run analyses. Cannot manage members.',
   },
   {
     id: 'admin',
     name: 'Admin',
-    description: 'Full workspace access, including inviting others and managing projects.',
+    description: 'Full workspace access, including inviting others and managing members.',
   },
 ];
 

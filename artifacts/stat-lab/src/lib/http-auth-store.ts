@@ -13,7 +13,9 @@ function emit() {
 export function subscribeHttpAuth(listener: Listener) {
   listeners.add(listener);
   listener(isOpen);
-  return () => listeners.delete(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 export function requestHttpAuth() {

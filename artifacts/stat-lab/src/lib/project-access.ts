@@ -20,7 +20,7 @@ export type SessionUserLike = {
 } | null | undefined;
 
 
-const invitationApiUrl = String(import.meta.env.VITE_INVITATION_API_URL ?? '');
+const invitationApiUrl = `${String(import.meta.env.VITE_INVITATION_API_URL ?? '')}/`;
 
 export const INVITES_STORAGE_KEY = 'statlab-workspace-invites-v1';
 
@@ -37,7 +37,7 @@ export function readPendingInvites(): PendingInvite[] {
 
 export function sendPendingInvites(success_callback , invites: PendingInvite[]) {
 
-    const error =  (e : any)=> showErrorPopup('Failed to create invitation.Try again.');
+    const error =  (e : any)=> showErrorPopup(e?.message || 'Failed to send invite ,try again');
 
     httpService.post(invitationApiUrl, invites).then(success_callback ,error);
 
@@ -134,12 +134,15 @@ export function canAccessWorkspace(workspace: WorkspaceRecord, user: SessionUser
   if (workspace.isDefault) return true;
   if (user) {
     if (workspace.ownerId === user.id) return true;
-    return invitedWorkspaceIdSet(user.primaryEmailAddress?.emailAddress).has(workspace.id);
+    const key = String(workspace.workspaceId ?? workspace.id ?? '');
+    return Boolean(key) && invitedWorkspaceIdSet(user.primaryEmailAddress?.emailAddress).has(key);
   }
   return !workspace.ownerId;
 }
 
 export function visibleWorkspaces(workspaces: WorkspaceRecord[], user: SessionUserLike): WorkspaceRecord[] {
+  // GET /workspace is already scoped to the signed-in user — show the full list.
+  if (user) return workspaces;
   return workspaces.filter((workspace) => canAccessWorkspace(workspace, user));
 }
 

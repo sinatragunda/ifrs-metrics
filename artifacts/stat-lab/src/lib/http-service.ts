@@ -104,6 +104,11 @@ export class HttpService {
     return Boolean(this.cachedToken || this.tokenGetter);
   }
 
+  /** True only when a concrete bearer token is cached (not merely a token getter). */
+  get cachedAuthToken() {
+    return this.cachedToken;
+  }
+
   get currentSessionId() {
     return this.sessionId;
   }
@@ -179,7 +184,13 @@ export class HttpService {
       if (!response.ok) {
         const error = new HttpError(response, data, url);
         if (error.requireLogin && allowAuthRetry) {
-          await requestHttpAuth();
+          // Drop the global loader while the sign-in dialog is open so it isn't covered.
+          if (showLoading) endHttpRequest();
+          try {
+            await requestHttpAuth();
+          } finally {
+            if (showLoading) beginHttpRequest();
+          }
           return performRequest(false);
         }
         if (notifyError) {

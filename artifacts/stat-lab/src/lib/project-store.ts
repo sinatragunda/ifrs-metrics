@@ -1,11 +1,14 @@
 import {
   DEFAULT_WORKSPACE,
   DEFAULT_WORKSPACE_ID,
+  isMainDefaultWorkspace,
+  withSingleMainWorkspace,
   type IFRS_STANDARD,
   type Project,
   type ProjectStore,
   type WorkspaceRecord,
 } from '@/lib/workspace-types';
+import { normalizeAccessScope } from '@/lib/workspace-permissions';
 import { httpService } from '@/lib/http-service';
 
 const WORKSPACE_API_URL = String(import.meta.env.VITE_WORKSPACE_API_URL ?? '').replace(/\/+$/, '');
@@ -180,16 +183,15 @@ export function mergeWorkspaceProjects(
 export function readProjectStore(): ProjectStore {
   try {
     const parsed = JSON.parse(localStorage.getItem('statlab-projects-v1') || '{}') as Partial<ProjectStore>;
-    const workspaces = Array.isArray(parsed.workspaces)
-      ? parsed.workspaces.filter((item): item is WorkspaceRecord =>
-        Boolean(item && typeof item.name === 'string'))
-      : [];
-    if (!workspaces.some((item) => item.workspaceId === DEFAULT_WORKSPACE_ID)) {
-      workspaces.unshift(DEFAULT_WORKSPACE);
-    }
+    const workspaces = withSingleMainWorkspace(
+      Array.isArray(parsed.workspaces)
+        ? parsed.workspaces.filter((item): item is WorkspaceRecord =>
+          Boolean(item && typeof item.name === 'string'))
+        : [],
+    );
     const activeWorkspaceId = workspaces.some((item) => item.workspaceId === parsed.activeWorkspaceId)
       ? parsed.activeWorkspaceId as string
-      : DEFAULT_WORKSPACE_ID;
+      : (workspaces.find(isMainDefaultWorkspace)?.workspaceId ?? DEFAULT_WORKSPACE_ID);
     const projects = Array.isArray(parsed.projects)
       ? parsed.projects
         .map((project) => parseProject(project, activeWorkspaceId))
@@ -222,38 +224,60 @@ export function readProjectStore(): ProjectStore {
   }
 }
 
-export async function readProjectStoreAsync(
+function extractWorkspaceList(payload: unknown): unknown[] {
+  if (Array.isArray(payload)) return payload;
+  if (payload && typeof payload === 'object') {
+    const record = payload as Record<string, unknown>;
+    if (Array.isArray(record.workspaces)) return record.workspaces;
+    if (Array.isArray(record.data)) return record.data;
+    if (Array.isArray(record.results)) return record.results;
+  }
+  return [];
+}
+
+function parseWorkspaceRecord(item: unknown): WorkspaceRecord | null {
+  if (!item || typeof item !== 'object') return null;
+  const record = item as Record<string, unknown>;
+  const workspaceId = readString(record.workspace_id, record.workspaceId, record.id);
+  const name = readString(record.name, record.workspace_name, record.workspaceName);
+  if (!workspaceId || !name) return null;
+  const ownerRaw = record.user_id ?? record.owner_id ?? record.ownerId ?? null;
+  const idNum = Number(record.id);
+  const accessScope = normalizeAccessScope(
+    record.access_scope ?? record.accessScope ?? record.scope ?? record.role,
+  );
+  return {
+    id: Number.isFinite(idNum) ? idNum : undefined,
+    workspaceId,
+    name,
+    createdAt: readString(record.created_at, record.createdAt) || new Date().toISOString(),
+    ownerId: ownerRaw == null || ownerRaw === '' ? null : String(ownerRaw),
+    isDefault: Boolean(record.is_default ?? record.isDefault) || isMainDefaultWorkspace({ workspaceId, name }),
+    accessScope: accessScope ?? undefined,
+  };
+}
+
+/** Loads workspaces from GET /workspace and merges into the local project store. */
+export async function fetchWorkspacesIntoStore(
   local: ProjectStore = readProjectStore(),
 ): Promise<ProjectStore> {
   const res = await httpService.get('workspace/');
-  const raw = Array.isArray(res) ? res : [];
+  const workspaces = withSingleMainWorkspace(
+    extractWorkspaceList(res)
+      .map(parseWorkspaceRecord)
+      .filter((item): item is WorkspaceRecord => Boolean(item)),
+  );
 
-  const workspaces: WorkspaceRecord[] = raw
-    .map((item) => {
-      const record = item as Record<string, unknown>;
-      return {
-        id: Number(record.id),
-        workspaceId: String(record.workspace_id),
-        name: String(record.name ?? ''),
-        createdAt: String(record.created_at ?? record.createdAt ?? new Date().toISOString()),
-        ownerId: (record.user_id ?? record.ownerId ?? null) as string | null,
-      } satisfies WorkspaceRecord;
-    })
-    .filter((item): item is WorkspaceRecord => Boolean(item.workspaceId && item.name));
-
-  if (!workspaces.some((workspace) => workspace.workspaceId === DEFAULT_WORKSPACE_ID)) {
-    workspaces.unshift(DEFAULT_WORKSPACE);
-  }
-
+  const mainId = workspaces.find(isMainDefaultWorkspace)?.workspaceId ?? DEFAULT_WORKSPACE_ID;
   const activeWorkspaceId = workspaces.some((workspace) => workspace.workspaceId === local.activeWorkspaceId)
     ? local.activeWorkspaceId
-    : (workspaces[0]?.workspaceId ?? DEFAULT_WORKSPACE_ID);
+    : mainId;
 
   const projects = local.projects.map((project) => ({
     ...project,
     workspaceId: workspaces.some((workspace) => workspace.workspaceId === project.workspaceId)
       ? project.workspaceId
-      : DEFAULT_WORKSPACE_ID,
+      : mainId,
     files: Array.isArray(project.files) ? project.files : [],
   }));
 
@@ -264,4 +288,10 @@ export async function readProjectStoreAsync(
     workspaces,
     activeWorkspaceId,
   };
+}
+
+export async function readProjectStoreAsync(
+  local: ProjectStore = readProjectStore(),
+): Promise<ProjectStore> {
+  return fetchWorkspacesIntoStore(local);
 }

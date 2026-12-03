@@ -1,4 +1,5 @@
 import { basePath } from '@/auth/clerk-config';
+import { clearClientStores, type ClearClientStoresOptions } from '@/auth/clear-client-stores';
 import { httpService } from '@/lib/http-service';
 
 type SignOutFn = (options?: { redirectUrl?: string }) => Promise<unknown> | unknown;
@@ -9,10 +10,11 @@ export function defaultSignOutRedirectUrl() {
 
 const LOGOUT_URL = 'auth/logout';
 
-/** Notifies backend logout, clears app-held auth tokens, then runs Clerk sign-out. */
+/** Notifies backend logout, clears all client stores, then runs Clerk sign-out. */
 export async function signOutAndClearTokens(
   signOut: SignOutFn,
   redirectUrl: string = defaultSignOutRedirectUrl(),
+  clearOptions?: ClearClientStoresOptions,
 ) {
   const sessionId = httpService.currentSessionId;
   if (sessionId) {
@@ -27,6 +29,6 @@ export async function signOutAndClearTokens(
     }
   }
 
-  httpService.clearAuthToken();
+  clearClientStores(clearOptions);
   await signOut({ redirectUrl });
 }

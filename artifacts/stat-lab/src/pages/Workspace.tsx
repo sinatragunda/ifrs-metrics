@@ -10,14 +10,23 @@ import { visibleProjectsInWorkspace, visibleWorkspaces } from '@/lib/project-acc
 import { httpService } from '@/lib/http-service';
 import {
   fetchWorkspaceProjects,
+  fetchWorkspacesIntoStore,
   mergeWorkspaceProjects,
   parseProject,
   readProjectStore,
   readProjectStoreAsync,
 } from '@/lib/project-store';
 import { showErrorPopup, showSuccessPopup } from '@/lib/status-popup-store';
+import {
+  accessScopeLabel,
+  denyReason,
+  workspaceAccessScope,
+  workspaceHasPermission,
+  type WorkspacePermission,
+} from '@/lib/workspace-permissions';
 
 import {
+    DEFAULT_WORKSPACE,
     DEFAULT_WORKSPACE_ID,
     type ChatMessage,
     type Dataset,
@@ -272,6 +281,23 @@ export function Workspace() {
   const importIntentRef = useRef<'new' | 'replace'>('new');
   const chatRef = useRef<HTMLDivElement>(null);
 
+  const activeWorkspaceRecord =
+    projectStore.workspaces.find((workspace) => workspace.workspaceId === projectStore.activeWorkspaceId)
+    ?? DEFAULT_WORKSPACE;
+  const canRunAnalyses = workspaceHasPermission(activeWorkspaceRecord, 'run');
+  const canUpdateFiles = workspaceHasPermission(activeWorkspaceRecord, 'update_files');
+  const canUploadDatasets = workspaceHasPermission(activeWorkspaceRecord, 'upload');
+  const canCreateProjects = workspaceHasPermission(activeWorkspaceRecord, 'create_project');
+  const activeAccessScope = workspaceAccessScope(activeWorkspaceRecord);
+
+  const ensureWorkspacePermission = (permission: WorkspacePermission) => {
+    if (workspaceHasPermission(activeWorkspaceRecord, permission)) return true;
+    const message = denyReason(permission);
+    setError(message);
+    showErrorPopup(message);
+    return false;
+  };
+
   const cancelPendingImport = () => {
     setPendingImport(null);
     setError('');
@@ -279,6 +305,7 @@ export function Workspace() {
   };
 
   const startReupload = () => {
+    if (!ensureWorkspacePermission('update_files')) return;
     if (!projectStore.activeProjectId || !projectStore.activeFileId) {
       setError('Open a project file before updating it.');
       setProjectManagerOpen(true);
@@ -308,8 +335,10 @@ export function Workspace() {
         if (!user || !next.activeProjectId) setActiveTab('lab');
         else if (onAppRoute) setActiveTab('data');
       })
-      .catch((err) => {
-        if (!cancelled && (!user || !projectStore.activeProjectId)) setActiveTab('lab');
+      .catch((error) => {
+        if (cancelled) return;
+        if (!user || !projectStore.activeProjectId) setActiveTab('lab');
+        showErrorPopup(error instanceof Error ? error.message : 'Failed to load workspaces.');
       });
 
     return () => {
@@ -451,6 +480,7 @@ export function Workspace() {
     result('Row filter', `${rows.length} of ${dataset.rows.length} rows match ${filterField} ${filterOp} ${filterValue || '(blank)'}.`, { field: filterField, operator: filterOp, value: filterValue, matchingRows: rows.length, totalRows: dataset.rows.length }, false);
   };
   const runNamed = (name: string) => {
+    if (!ensureWorkspacePermission('run')) return;
     if (name === 'Descriptive summary') runDescriptive();
     else if (name === 'Histogram') runHistogram();
     else if (name === 'Independent t-test') runTTest();
@@ -462,6 +492,7 @@ export function Workspace() {
   };
   const submitAssistant = (text = prompt) => {
     const q = text.trim(); if (!q) return;
+    if (!ensureWorkspacePermission('run')) return;
     setPrompt('');
     setSaved((old) => ({ ...old, messages: [...old.messages, { role:'user', text:q }] }));
     const lower = q.toLowerCase();
@@ -477,6 +508,7 @@ export function Workspace() {
   };
   const importFile = async (file?: File) => {
     if (!file) return;
+    if (!ensureWorkspacePermission('upload')) return;
     if (!projectStore.activeProjectId) {
       setError('Start or select a project before importing a file.');
       setProjectManagerOpen(true);
@@ -554,6 +586,7 @@ export function Workspace() {
     finally { setUploadBusy(false); if (fileRef.current) fileRef.current.value = ''; }
   };
   const createProject = () => {
+    if (!ensureWorkspacePermission('create_project')) return;
     const name = projectNameInput.trim();
     if (!name || !projectStandardInput) return;
     const selectedStandard = ifrsStandards.find((standard) =>
@@ -566,19 +599,20 @@ export function Workspace() {
       : projectStandardInput
         ? { id: 0, code: projectStandardInput, value: projectStandardInput }
         : undefined;
+    const workspaceId = projectStore.activeWorkspaceId;
     const project: Project = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       name,
       createdAt: new Date().toISOString(),
       ifrsStandard,
-      workspaceId: projectStore.activeWorkspaceId,
+      workspaceId,
       files: [],
     };
 
     const applyCreated = (created: Project) => {
       setProjectStore((old) => ({
         ...old,
-        projects: [...old.projects, created],
+        projects: [...old.projects.filter((item) => item.id !== created.id), created],
         activeProjectId: created.id,
         activeFileId: null,
       }));
@@ -586,24 +620,45 @@ export function Workspace() {
       setProjectStandardInput('');
     };
 
+    const refreshWorkspaceProjects = (preferActiveId?: string) => {
+      if (!workspaceId) return Promise.resolve();
+      return fetchWorkspaceProjects(workspaceId)
+        .then((projects) => {
+          setProjectStore((old) => {
+            if (old.activeWorkspaceId !== workspaceId) return old;
+            const next = mergeWorkspaceProjects(old, workspaceId, projects);
+            if (preferActiveId && next.projects.some((item) => item.id === preferActiveId)) {
+              return { ...next, activeProjectId: preferActiveId, activeFileId: null };
+            }
+            return next;
+          });
+        })
+        .catch((error) => {
+          showErrorPopup(error instanceof Error ? error.message : 'Failed to refresh workspace projects.');
+        });
+    };
+
     if (!PROJECTS_API_URL) {
       applyCreated(project);
+      void refreshWorkspaceProjects(project.id);
       return;
     }
 
-    const projectRequest = {...project ,'ifrsStandard' : ifrsStandard?.code};
+    const projectRequest = { ...project, ifrsStandard: ifrsStandard?.code };
 
     void httpService
       .post(PROJECTS_API_URL, projectRequest)
       .then((res) => {
-        const remote = parseProject(res, project.workspaceId);
-        applyCreated({
+        const remote = parseProject(res, workspaceId);
+        const created = {
           ...project,
           ...(remote ?? {}),
           ifrsStandard: remote?.ifrsStandard ?? project.ifrsStandard,
           files: remote?.files?.length ? remote.files : project.files,
-        });
+        };
+        applyCreated(created);
         setProjectManagerOpen(false);
+        return refreshWorkspaceProjects(created.id);
       }, (error) => showErrorPopup(error?.message));
   };
   const selectProject = (project: Project) => {
@@ -646,6 +701,7 @@ export function Workspace() {
   };
 
   const confirmImport = async () => {
+    if (!ensureWorkspacePermission('upload')) return;
     if (!pendingImport || !projectStore.activeProjectId || pendingImport.saving) return;
     // Keep project-field names as the original file headers (not formatting-template keys).
     const targets = pendingImport.targets.map((target, index) =>
@@ -747,6 +803,7 @@ export function Workspace() {
     }
   };
   const persistDataset = (nextDataset: Dataset) => {
+    if (!ensureWorkspacePermission('update_files')) return;
     setSaved((old) => ({ ...old, dataset: nextDataset }));
     setProjectStore((old) => {
       if (!old.activeProjectId || !old.activeFileId) return old;
@@ -966,10 +1023,11 @@ export function Workspace() {
             <button onClick={() => setProjectManagerOpen(true)} className="btn-secondary"><FolderOpen size={14}/><span className="hidden sm:inline">Projects</span></button>
             <input ref={fileRef} type="file" accept=".csv,.tsv,.xlsx,.xls,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" className="hidden" data-testid="input-file" onChange={(e) => void importFile(e.target.files?.[0])}/>
             <button data-testid="button-import" onClick={() => {
+              if (!ensureWorkspacePermission('upload')) return;
               if (!activeProject) { setProjectManagerOpen(true); return; }
               importIntentRef.current = 'new';
               fileRef.current?.click();
-            }} disabled={uploadBusy} className="btn-secondary disabled:opacity-60"><Upload size={14}/><span className="hidden sm:inline">{uploadBusy ? 'Reading…' : 'Import data'}</span></button>
+            }} disabled={uploadBusy || !canUploadDatasets} className="btn-secondary disabled:opacity-60" title={canUploadDatasets ? undefined : denyReason('upload')}><Upload size={14}/><span className="hidden sm:inline">{uploadBusy ? 'Reading…' : 'Import data'}</span></button>
             <button data-testid="button-export" onClick={exportCsv} className="btn-primary"><ArrowDownToLine size={14}/><span className="hidden sm:inline">Export CSV</span></button>
             <UserAccountMenu />
           </div>
@@ -986,8 +1044,8 @@ export function Workspace() {
               setActiveTab('data');
             }}
             onStartProject={() => {
+              if (!ensureWorkspacePermission('create_project')) return;
               setProjectManagerOpen(true);
-              setActiveTab('data');
             }}
           />
         ) : <>
@@ -996,6 +1054,9 @@ export function Workspace() {
             <div className="mb-2 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[.18em] text-[#147b69]"><span className="h-px w-5 bg-[#147b69]"/> A clearer path from data to evidence</div>
             <h1 className="display text-[30px] font-extrabold leading-tight tracking-[-.04em] text-[#142a3d] md:text-[38px]">Good questions deserve<br className="hidden sm:block"/> careful answers.</h1>
             <p className="mt-2 max-w-xl text-sm text-[#64748b]">Inspect your dataset, choose a method, and keep every result close to the data that produced it.</p>
+            <p className="mt-2 text-[11px] font-semibold text-[#40596b]">
+              Access on {activeWorkspaceRecord.name}: {accessScopeLabel(activeAccessScope)}
+            </p>
           </div>
           <div className="flex gap-2">
             <div className="stat-card flex min-w-[120px] items-center gap-3 px-4 py-3"><div className="grid h-8 w-8 place-items-center rounded-lg bg-[#dcece8] text-[#147b69]"><Layers3 size={16}/></div><div><div className="mono text-lg font-medium text-[#142a3d]">{dataset.rows.length}</div><div className="text-[10px] text-[#64748b]">observations</div></div></div>
@@ -1013,12 +1074,12 @@ export function Workspace() {
                 visibleRows={visibleRows}
                 appliedFilter={appliedFilter}
                 resultsCount={results.length}
-                canUpdateFile={Boolean(projectStore.activeProjectId && projectStore.activeFileId)}
+                canUpdateFile={Boolean(canUpdateFiles && projectStore.activeProjectId && projectStore.activeFileId)}
                 updateBusy={uploadBusy}
                 onActiveTabChange={setActiveTab}
                 onClearFilter={() => setAppliedFilter(null)}
                 onDatasetChange={persistDataset}
-                onUpdateFile={startReupload}
+                onUpdateFile={canUpdateFiles ? startReupload : undefined}
                 onDownload={exportCsv}
                 onError={setError}
               />
@@ -1029,9 +1090,10 @@ export function Workspace() {
                   <label className="mb-1.5 block text-[10px] font-semibold text-[#64748b]" htmlFor="numeric-field">Numeric field</label>
                   <select id="numeric-field" data-testid="select-numeric-field" value={numericField} onChange={(e) => setNumericField(e.target.value)} className="w-full rounded-lg border border-[#d2dfe3] bg-[#f8faf9] px-3 py-2.5 text-xs text-[#142a3d]">{numericFields(dataset).map((f) => <option key={f} value={f}>{f}</option>)}</select>
                   {!numericFields(dataset).length && <p className="mt-2 text-xs text-[#922f27]">Import a dataset with numeric fields to run these analyses.</p>}
+                  {!canRunAnalyses && <p className="mt-2 text-xs text-[#922f27]">{denyReason('run')}</p>}
                   <div className="mt-3 grid grid-cols-2 gap-2">
-                    <button data-testid="button-descriptive" onClick={runDescriptive} disabled={!numericField} className="btn-primary w-full disabled:opacity-50"><Activity size={14}/> Describe</button>
-                    <button data-testid="button-histogram" onClick={runHistogram} disabled={!numericField} className="btn-secondary w-full disabled:opacity-50"><BarChart3 size={14}/> Histogram</button>
+                    <button data-testid="button-descriptive" onClick={() => { if (ensureWorkspacePermission('run')) runDescriptive(); }} disabled={!numericField || !canRunAnalyses} className="btn-primary w-full disabled:opacity-50"><Activity size={14}/> Describe</button>
+                    <button data-testid="button-histogram" onClick={() => { if (ensureWorkspacePermission('run')) runHistogram(); }} disabled={!numericField || !canRunAnalyses} className="btn-secondary w-full disabled:opacity-50"><BarChart3 size={14}/> Histogram</button>
                   </div>
                 </div>
                 <div className="stat-card p-5">
@@ -1039,7 +1101,7 @@ export function Workspace() {
                   <label className="mb-1.5 block text-[10px] font-semibold text-[#64748b]" htmlFor="group-field">Group by</label>
                   <select id="group-field" data-testid="select-group-field" value={groupField} onChange={(e) => setGroupField(e.target.value)} className="mb-2 w-full rounded-lg border border-[#d2dfe3] bg-[#f8faf9] px-3 py-2 text-xs text-[#142a3d]">{dataset.columns.filter((c) => c.type !== 'number').map((f) => <option key={f.name} value={f.name}>{f.name}</option>)}</select>
                   <label className="mb-1.5 block text-[10px] font-semibold text-[#64748b]" htmlFor="outcome-field">Measure</label>
-                  <div className="flex gap-2"><select id="outcome-field" data-testid="select-outcome-field" value={outcomeField} onChange={(e) => setOutcomeField(e.target.value)} className="min-w-0 flex-1 rounded-lg border border-[#d2dfe3] bg-[#f8faf9] px-3 py-2 text-xs text-[#142a3d]">{numericFields(dataset).map((f) => <option key={f} value={f}>{f}</option>)}</select><button data-testid="button-ttest" onClick={runTTest} className="btn-primary shrink-0">Run test <ArrowRight size={13}/></button></div>
+                  <div className="flex gap-2"><select id="outcome-field" data-testid="select-outcome-field" value={outcomeField} onChange={(e) => setOutcomeField(e.target.value)} className="min-w-0 flex-1 rounded-lg border border-[#d2dfe3] bg-[#f8faf9] px-3 py-2 text-xs text-[#142a3d]">{numericFields(dataset).map((f) => <option key={f} value={f}>{f}</option>)}</select><button data-testid="button-ttest" onClick={() => { if (ensureWorkspacePermission('run')) runTTest(); }} disabled={!canRunAnalyses} className="btn-primary shrink-0 disabled:opacity-50">Run test <ArrowRight size={13}/></button></div>
                 </div>
               </section>
               <section className="stat-card p-5">
@@ -1053,7 +1115,7 @@ export function Workspace() {
               </section>
             </> : <section className="stat-card min-h-[420px] p-5 appear">
               <div className="mb-5 flex items-start justify-between"><div><div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[.14em] text-[#147b69]"><BarChart3 size={14}/> Notebook</div><h2 className="mt-1 text-lg font-bold text-[#142a3d]">Analysis results</h2><p className="mt-1 text-xs text-[#64748b]">Computed locally from {dataset.name}</p></div><button data-testid="button-clear-results" disabled={!results.length} onClick={() => setSaved((old) => ({ ...old, results:[] }))} className="btn-secondary disabled:opacity-40"><Trash2 size={13}/> Clear all</button></div>
-              {!results.length ? <div data-testid="empty-results" className="fine-grid rounded-xl border border-dashed border-[#d2dfe3] p-10 text-center"><div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[#dcece8] text-[#147b69]"><BarChart3 size={20}/></div><h3 className="mt-4 text-sm font-bold text-[#142a3d]">Your results will live here</h3><p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-[#64748b]">Run a summary, histogram, or t-test to create an auditable snapshot from the current dataset.</p><button data-testid="button-first-summary" onClick={() => { setActiveTab('data'); runDescriptive(); }} className="btn-primary mt-4">Run a summary</button></div> :
+              {!results.length ? <div data-testid="empty-results" className="fine-grid rounded-xl border border-dashed border-[#d2dfe3] p-10 text-center"><div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[#dcece8] text-[#147b69]"><BarChart3 size={20}/></div><h3 className="mt-4 text-sm font-bold text-[#142a3d]">Your results will live here</h3><p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-[#64748b]">Run a summary, histogram, or t-test to create an auditable snapshot from the current dataset.</p><button data-testid="button-first-summary" onClick={() => { if (!ensureWorkspacePermission('run')) return; setActiveTab('data'); runDescriptive(); }} disabled={!canRunAnalyses} className="btn-primary mt-4 disabled:opacity-50">Run a summary</button></div> :
                 <div className="space-y-3">{results.map((r) => <article data-testid={`result-card-${r.id}`} key={r.id} className="rounded-xl border border-[#d2dfe3] bg-[#f8faf9] p-4">
                   <div className="flex items-start justify-between gap-3"><div><h3 className="text-sm font-bold text-[#142a3d]">{r.title}</h3><p className="mt-1 text-xs text-[#64748b]">{r.summary}</p></div><span className="mono shrink-0 text-[9px] text-[#64748b]">{new Date(r.createdAt).toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' })}</span></div>
                   {Array.isArray(r.values.bins) ? <div className="mt-5"><div className="flex h-32 items-end gap-1.5 border-b border-l border-[#d2dfe3] px-2">{(r.values.bins as {from:number;to:number;count:number}[]).map((b,i) => <div data-testid={`histogram-bin-${i}`} key={i} title={`${fmt(b.from)}–${fmt(b.to)}: ${b.count}`} className="group relative flex-1 rounded-t-sm bg-[#147b69] transition hover:bg-[#0f6556]" style={{ height:`${Math.max(4, b.count / Math.max(...(r.values.bins as {count:number}[]).map((x) => x.count)) * 100)}%` }}><span className="absolute -top-5 left-1/2 -translate-x-1/2 text-[9px] text-[#64748b]">{b.count}</span></div>)}</div><div className="mt-2 flex justify-between text-[9px] text-[#64748b]"><span>{fmt((r.values.bins as {from:number}[])[0]?.from)}</span><span>{fmt((r.values.bins as {to:number}[]).at(-1)?.to ?? 0)}</span></div></div> :
@@ -1072,11 +1134,11 @@ export function Workspace() {
             </div>
             <div className="border-t border-[#d2dfe3] p-4">
               <div className="mb-2 flex flex-wrap gap-1.5">
-                {[['Summarize this field','Describe'],['Show a histogram','Histogram'],['Compare the groups','T-test']].map(([label, op]) => <button key={op} data-testid={`suggestion-${op.toLowerCase()}`} onClick={() => submitAssistant(label)} className="btn-secondary !px-2.5 !py-1.5 !text-[10px]">{label}</button>)}
+                {[['Summarize this field','Describe'],['Show a histogram','Histogram'],['Compare the groups','T-test']].map(([label, op]) => <button key={op} data-testid={`suggestion-${op.toLowerCase()}`} onClick={() => submitAssistant(label)} disabled={!canRunAnalyses} className="btn-secondary !px-2.5 !py-1.5 !text-[10px] disabled:opacity-50">{label}</button>)}
               </div>
               <form data-testid="assistant-form" onSubmit={(e) => { e.preventDefault(); submitAssistant(); }} className="flex items-end gap-2 rounded-xl border border-[#d2dfe3] bg-[#ffffff] p-2 focus-within:border-[#147b69]">
-                <textarea data-testid="input-assistant-prompt" value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitAssistant(); } }} rows={2} placeholder="What would you like to explore?" className="max-h-24 min-h-[42px] flex-1 resize-y bg-transparent px-1 py-1.5 text-xs text-[#142a3d] outline-none placeholder:text-[#94a3b8]"/>
-                <button data-testid="button-send-prompt" type="submit" disabled={!prompt.trim()} aria-label="Send analysis prompt" className="btn-primary !p-0 h-8 w-8 shrink-0 disabled:opacity-40"><ArrowRight size={15}/></button>
+                <textarea data-testid="input-assistant-prompt" value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitAssistant(); } }} rows={2} placeholder={canRunAnalyses ? 'What would you like to explore?' : 'View-only access — analyses are disabled'} disabled={!canRunAnalyses} className="max-h-24 min-h-[42px] flex-1 resize-y bg-transparent px-1 py-1.5 text-xs text-[#142a3d] outline-none placeholder:text-[#94a3b8] disabled:opacity-60"/>
+                <button data-testid="button-send-prompt" type="submit" disabled={!prompt.trim() || !canRunAnalyses} aria-label="Send analysis prompt" className="btn-primary !p-0 h-8 w-8 shrink-0 disabled:opacity-40"><ArrowRight size={15}/></button>
               </form>
               <p className="mt-2 text-center text-[9px] text-[#64748b]">Enter to send · calculations stay on this device</p>
             </div>
@@ -1106,24 +1168,28 @@ export function Workspace() {
           <div><p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#147b69]">IFRS Lab project directory</p><h2 id="projects-title" className="mt-1 text-xl font-bold text-[#142a3d]">Projects & files</h2><p className="mt-1 text-xs text-[#64748b]">Projects and imported files are saved in this browser.</p></div>
           <button onClick={() => setProjectManagerOpen(false)} aria-label="Close projects" className="btn-icon !rounded-[3px] !w-8 !h-8"><X size={18}/></button>
         </div>
-        <form className="mt-5 flex flex-col gap-2 sm:flex-row" onSubmit={(event) => { event.preventDefault(); createProject(); }}>
-          <input value={projectNameInput} onChange={(event) => setProjectNameInput(event.target.value)} placeholder="New project name" aria-label="New project name" className="min-w-0 flex-1 rounded-lg border border-[#d2dfe3] bg-[#ffffff] px-3 py-2.5 text-sm"/>
-          <select
-              value={projectStandardInput}
-              onChange={(event) => setProjectStandardInput(event.target.value)}
-              aria-label="Project standard" required className="rounded-lg border border-[#d2dfe3] bg-[#ffffff] px-3 py-2.5 text-sm text-[#40596b]">
-              <option value="" disabled>Select a project standard</option>
-              {
-                  ifrsStandards.map((standard:any)=>(
-                      <option key = {standard.id} value={standard.code}>
-                          {standard.value}
-                      </option>
-                  ))
-              }
-          </select>
+        {canCreateProjects ? (
+          <form className="mt-5 flex flex-col gap-2 sm:flex-row" onSubmit={(event) => { event.preventDefault(); createProject(); }}>
+            <input value={projectNameInput} onChange={(event) => setProjectNameInput(event.target.value)} placeholder="New project name" aria-label="New project name" className="min-w-0 flex-1 rounded-lg border border-[#d2dfe3] bg-[#ffffff] px-3 py-2.5 text-sm"/>
+            <select
+                value={projectStandardInput}
+                onChange={(event) => setProjectStandardInput(event.target.value)}
+                aria-label="Project standard" required className="rounded-lg border border-[#d2dfe3] bg-[#ffffff] px-3 py-2.5 text-sm text-[#40596b]">
+                <option value="" disabled>Select a project standard</option>
+                {
+                    ifrsStandards.map((standard:any)=>(
+                        <option key = {standard.id} value={standard.code}>
+                            {standard.value}
+                        </option>
+                    ))
+                }
+            </select>
 
-          <button type="submit" disabled={!projectNameInput.trim() || !projectStandardInput} className="btn-primary disabled:opacity-50"><FolderPlus size={14}/> Start project</button>
-        </form>
+            <button type="submit" disabled={!projectNameInput.trim() || !projectStandardInput} className="btn-primary disabled:opacity-50"><FolderPlus size={14}/> Start project</button>
+          </form>
+        ) : (
+          <p className="mt-5 rounded-lg border border-[#d2dfe3] bg-[#f8faf9] px-3 py-2.5 text-xs text-[#64748b]">{denyReason('create_project')}</p>
+        )}
         <div className="mt-5 grid gap-4 md:grid-cols-[.85fr_1.15fr]">
           <section className="rounded-xl border border-[#d2dfe3] p-3">
             <h3 className="mb-2 text-[10px] font-bold uppercase tracking-[.12em] text-[#64748b]">Projects</h3>
@@ -1132,7 +1198,7 @@ export function Workspace() {
           </section>
           <section className="rounded-xl border border-[#d2dfe3] p-3">
             <div className="mb-2 flex items-center justify-between gap-2"><h3 className="truncate text-[10px] font-bold uppercase tracking-[.12em] text-[#64748b]">{activeProject?.name ?? 'Project files'}</h3>
-              {activeProject && <button onClick={() => { setProjectManagerOpen(false); importIntentRef.current = 'new'; fileRef.current?.click(); }} className="btn-primary !px-2.5 !py-1.5 !text-[10px] shrink-0"><Upload size={12}/> Import file</button>}
+              {activeProject && canUploadDatasets && <button onClick={() => { setProjectManagerOpen(false); importIntentRef.current = 'new'; fileRef.current?.click(); }} className="btn-primary !px-2.5 !py-1.5 !text-[10px] shrink-0"><Upload size={12}/> Import file</button>}
             </div>
             {!activeProject && <p className="p-2 text-xs text-[#64748b]">Select or create a project to view its files.</p>}
             {activeProject && !activeProject.files.length && <p className="p-2 text-xs text-[#64748b]">This folder is empty. Import a CSV, TSV, or Excel file.</p>}

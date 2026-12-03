@@ -59,6 +59,8 @@ export type WorkspaceRecord = {
     createdAt?: string;
     isDefault?: boolean;
     ownerId?: string | null;
+    /** From GET /workspace `access_scope` (viewer | editor | read_write | admin). */
+    accessScope?: 'viewer' | 'editor' | 'read_write' | 'admin';
 };
 
 export type ProjectStore = {
@@ -78,10 +80,40 @@ export type CheckoutDraft = {
 
 export const DEFAULT_WORKSPACE_ID = 'main';
 
+/** Client-side placeholder used only when GET /workspace has no main workspace. */
 export const DEFAULT_WORKSPACE: WorkspaceRecord = {
     id: 0,
-    name: 'Main workspace',
+    name: 'main',
     workspaceId: 'main',
     createdAt: new Date(0).toISOString(),
     isDefault: true,
+    accessScope: 'admin',
 };
+
+export function isMainDefaultWorkspace(workspace: Pick<WorkspaceRecord, 'workspaceId' | 'name' | 'isDefault'>): boolean {
+    const id = String(workspace.workspaceId ?? '').trim().toLowerCase();
+    const name = String(workspace.name ?? '').trim().toLowerCase();
+    return id === DEFAULT_WORKSPACE_ID || name === 'main';
+}
+
+/** True for the synthetic local placeholder (not a server-backed main workspace). */
+export function isClientDummyMainWorkspace(workspace: WorkspaceRecord): boolean {
+    return (
+        workspace.isDefault === true
+        && String(workspace.workspaceId ?? '') === DEFAULT_WORKSPACE_ID
+        && (workspace.id === 0 || workspace.createdAt === new Date(0).toISOString())
+    );
+}
+
+/** Keep a single main default: use API main when present, otherwise insert the dummy. */
+export function withSingleMainWorkspace(workspaces: WorkspaceRecord[]): WorkspaceRecord[] {
+    const withoutDummy = workspaces.filter((workspace) => !isClientDummyMainWorkspace(workspace));
+    const mainIndex = withoutDummy.findIndex(isMainDefaultWorkspace);
+    if (mainIndex >= 0) {
+        return withoutDummy.map((workspace, index) => ({
+            ...workspace,
+            isDefault: index === mainIndex,
+        }));
+    }
+    return [{ ...DEFAULT_WORKSPACE }, ...withoutDummy];
+}

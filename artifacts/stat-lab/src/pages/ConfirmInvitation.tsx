@@ -43,7 +43,7 @@ export function ConfirmInvitationPage() {
       .then((res :any) => {
         if (cancelled) return;
 
-        alert(JSON.stringify(res));
+        //alert("confirmed inviation response "+JSON.stringify(res));
 
         const member = parseWorkspaceMember(res);
         if (member) storeInvitationMember(member);
@@ -54,8 +54,8 @@ export function ConfirmInvitationPage() {
         // Full navigation so Clerk remounts SignUp with invitation initialValues
         // (SPA setLocation was bouncing signed-in sessions to /workspace).
         const unsafeMetadata = {
-            'post-event':'workspace_membership_join',
-            'invitation_id' : res.get('invitation_id'),
+            'post_event':'workspace_membership_join',
+            'invitation_id' : res?.invitation_id,
         };
 
         window.location.assign(invitationSignUpUrl(member?.email?.trim() ,unsafeMetadata));

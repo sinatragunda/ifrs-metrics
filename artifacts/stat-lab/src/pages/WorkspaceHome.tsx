@@ -17,11 +17,21 @@ import {
   type WorkspaceMember,
 } from '@/lib/workspace-members';
 import { fetchWorkspaceScopes, type WorkspaceScope } from '@/lib/workspace-template';
+import { fetchWorkspacesIntoStore } from '@/lib/project-store';
 import {
-  fetchWorkspaceProjects,
-  mergeWorkspaceProjects,
-} from '@/lib/project-store';
-import { DEFAULT_WORKSPACE, type Project, type ProjectStore, type WorkspaceRecord } from '@/lib/workspace-types';
+  accessScopeLabel,
+  denyReason,
+  normalizeAccessScope,
+  workspaceAccessScope,
+  workspaceHasPermission,
+} from '@/lib/workspace-permissions';
+import {
+  DEFAULT_WORKSPACE,
+  DEFAULT_WORKSPACE_ID,
+  type Project,
+  type ProjectStore,
+  type WorkspaceRecord,
+} from '@/lib/workspace-types';
 import { showErrorPopup, showSuccessPopup } from '@/lib/status-popup-store';
 
 function workspaceKey(workspace: WorkspaceRecord) {
@@ -78,15 +88,40 @@ export function WorkspaceHomeSection({
   const [membersLoading, setMembersLoading] = useState(false);
   const [membersError, setMembersError] = useState<string | null>(null);
   const [revokingMemberId, setRevokingMemberId] = useState<string | null>(null);
+  const [creatingWorkspace, setCreatingWorkspace] = useState(false);
+  const creatingWorkspaceRef = useRef(false);
 
   const workspaces = visibleWorkspaces(projectStore.workspaces, user);
   const activeWorkspace = workspaces.find((workspace) => workspaceKey(workspace) === projectStore.activeWorkspaceId) ?? DEFAULT_WORKSPACE;
   const activeWorkspaceId = workspaceKey(activeWorkspace);
+  const canCreateProjects = workspaceHasPermission(activeWorkspace, 'create_project');
+  const canInviteMembers = workspaceHasPermission(activeWorkspace, 'invite');
+  const canManageMembers = workspaceHasPermission(activeWorkspace, 'manage_members');
+  const activeAccessScope = workspaceAccessScope(activeWorkspace);
   // Match by workspaceId string (API / store key), not numeric workspace.id
   const projects = visibleProjectsInWorkspace(projectStore.projects, activeWorkspaceId, user)
     .sort((a, b) => latestProjectActivity(b).localeCompare(latestProjectActivity(a)));
   const ownedProjects = projects.filter((project) => (user ? project.ownerId === user.id : !project.ownerId));
   const allProjectsSelected = ownedProjects.length > 0 && inviteProjectIds.length === ownedProjects.length;
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    void fetchWorkspacesIntoStore(projectStore)
+      .then((next) => {
+        if (cancelled) return;
+        onProjectStoreChange(next);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        showErrorPopup(error instanceof Error ? error.message : 'Failed to load workspaces.');
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Load once when the signed-in home view mounts / user becomes available.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
 
   const chooseWorkspace = (id: string) => {
     setInviteProjectIds([]);
@@ -95,20 +130,13 @@ export function WorkspaceHomeSection({
     setMembers([]);
     setMembersSearch('');
     setMembersError(null);
-
-    void fetchWorkspaceProjects(id)
-      .then((loaded) => {
-        onProjectStoreChange(mergeWorkspaceProjects(projectStore, id, loaded));
-      })
-      .catch((error) => {
-        onProjectStoreChange({
-          ...projectStore,
-          activeWorkspaceId: id,
-          activeProjectId: null,
-          activeFileId: null,
-        });
-        showErrorPopup(error instanceof Error ? error.message : 'Failed to load workspace projects.');
-      });
+    // Parent Workspace effect loads /projects when activeWorkspaceId changes.
+    onProjectStoreChange({
+      ...projectStore,
+      activeWorkspaceId: id,
+      activeProjectId: null,
+      activeFileId: null,
+    });
   };
 
   const filteredMembers = members.filter((member) => {
@@ -122,7 +150,9 @@ export function WorkspaceHomeSection({
   });
 
   const loadMembers = async (workspaceId: string) => {
-    if (!workspaceId || workspaceId === DEFAULT_WORKSPACE.id) {
+    if (!workspaceId) return;
+    // Synthetic local "main" placeholder has no server members endpoint.
+    if (workspaceId === DEFAULT_WORKSPACE_ID && activeWorkspace.id === 0) {
       setMembers([]);
       setMembersError(null);
       setMembersLoading(false);
@@ -142,6 +172,10 @@ export function WorkspaceHomeSection({
   };
 
   const revokeMember = async (member: WorkspaceMember) => {
+    if (!canManageMembers) {
+      showErrorPopup(denyReason('manage_members'));
+      return;
+    }
     if (!activeWorkspaceId || revokingMemberId) return;
     setRevokingMemberId(member.id);
     try {
@@ -155,36 +189,59 @@ export function WorkspaceHomeSection({
   };
 
   const createWorkspace = (event: FormEvent) => {
-
       event.preventDefault();
+      event.stopPropagation();
       const name = workspaceName.trim();
-      if (!name) return;
+      if (!name || creatingWorkspaceRef.current) return;
+
+      creatingWorkspaceRef.current = true;
+      setCreatingWorkspace(true);
 
       const created: WorkspaceRecord = {
           workspaceId: `workspace-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           name,
           ownerId: user?.id ?? null,
+          accessScope: 'admin',
       };
 
-        const callback = (res: any)=> {
+      const finish = () => {
+          creatingWorkspaceRef.current = false;
+          setCreatingWorkspace(false);
+      };
 
-            onProjectStoreChange({
-                ...projectStore,
-                workspaces: [...projectStore.workspaces, created],
-                activeWorkspaceId: created.id,
-                activeProjectId: null,
-                activeFileId: null,
-            });
-            setWorkspaceName('');
-            setShowCreateWorkspace(false);
-        };
-
-        const error = (res : any)=>{
-            alert('Error '+JSON.stringify(res));
-        };
-
-        httpService.post("workspace/",created, {}).then(callback ,error);
-
+      httpService
+        .post("workspace/", created, {})
+        .then((res: unknown) => {
+          const remote = res && typeof res === 'object' ? res as Record<string, unknown> : null;
+          const saved: WorkspaceRecord = {
+            ...created,
+            id: typeof remote?.id === 'number' ? remote.id : created.id,
+            workspaceId: String(remote?.workspaceId ?? remote?.workspace_id ?? created.workspaceId),
+            name: String(remote?.name ?? created.name),
+            createdAt: String(remote?.createdAt ?? remote?.created_at ?? created.createdAt ?? ''),
+            ownerId: remote?.ownerId != null || remote?.owner_id != null || remote?.user_id != null
+              ? String(remote?.ownerId ?? remote?.owner_id ?? remote?.user_id)
+              : created.ownerId,
+            accessScope:
+              normalizeAccessScope(remote?.access_scope ?? remote?.accessScope)
+              ?? created.accessScope
+              ?? 'admin',
+          };
+          onProjectStoreChange({
+            ...projectStore,
+            workspaces: [...projectStore.workspaces, saved],
+            activeWorkspaceId: saved.workspaceId,
+            activeProjectId: null,
+            activeFileId: null,
+          });
+          setWorkspaceName('');
+          setShowCreateWorkspace(false);
+          showSuccessPopup(`Workspace “${saved.name}” created.`);
+        })
+        .catch((error: unknown) => {
+          showErrorPopup(error instanceof Error ? error.message : 'Could not create workspace.');
+        })
+        .finally(finish);
   };
 
   const toggleInvitePanel = () => {
@@ -300,6 +357,10 @@ export function WorkspaceHomeSection({
 
   const sendInvite = (event: FormEvent) => {
     event.preventDefault();
+    if (!canInviteMembers) {
+      setInviteFeedback({ kind: 'error', message: denyReason('invite') });
+      return;
+    }
     let emails = inviteEmailChips;
     const draft = inviteEmailDraft.trim();
     if (draft) {
@@ -324,7 +385,7 @@ export function WorkspaceHomeSection({
     const invitedAt = new Date().toISOString();
     const invites: PendingInvite[] = emails.map((email, index) => ({
       email,
-      workspaceId: activeWorkspace.id,
+      workspaceId: activeWorkspace.workspaceId,
       projectIds: inviteProjectIds,
       roleId: selectedRole?.id ?? inviteRoleId,
       roleName: selectedRole?.name ?? inviteRoleId,
@@ -339,6 +400,7 @@ export function WorkspaceHomeSection({
             setInviteEmailChips([]);
             setInviteEmailDraft('');
             setInviteProjectIds([]);
+            setShowInvite(false);
         };
 
         sendPendingInvites(success_callback, [...invites]);
@@ -382,7 +444,7 @@ export function WorkspaceHomeSection({
   };
 
   const canManageCollaborators = (project: Project) =>
-    Boolean(user && project.ownerId === user.id);
+    Boolean(canInviteMembers && user && project.ownerId === user.id);
 
   return (
     <section className="space-y-5" aria-labelledby="workspace-home-title">
@@ -390,6 +452,9 @@ export function WorkspaceHomeSection({
         <p className="mb-1 text-[10px] font-bold uppercase tracking-[.15em] text-[#147b69]">IFRS Workspace Lab</p>
         <h2 id="workspace-home-title" className="text-xl font-bold text-[#142a3d]">Your projects and workspaces</h2>
         <p className="mt-1 text-sm text-[#64748b]">Manage the current workspace, invite collaborators, and open recent projects.</p>
+        <p className="mt-2 text-[11px] font-semibold text-[#40596b]">
+          Your access: {accessScopeLabel(activeAccessScope)}
+        </p>
       </div>
 
       <div className="rounded-2xl border border-[#d2dfe3] bg-white p-5 shadow-sm sm:p-6">
@@ -415,6 +480,9 @@ export function WorkspaceHomeSection({
               {activeWorkspace.isDefault && (
                 <span className="rounded-full bg-[#dcece8] px-2.5 py-1 text-[10px] font-semibold text-[#095e55]">Default workspace</span>
               )}
+              <span className="rounded-full bg-[#eef4f6] px-2.5 py-1 text-[10px] font-semibold text-[#40596b]">
+                {accessScopeLabel(activeAccessScope)}
+              </span>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -440,7 +508,7 @@ export function WorkspaceHomeSection({
                 <Users size={16}/> Members
               </button>
             )}
-            {user && (
+            {user && canInviteMembers && (
               <button type="button" onClick={toggleInvitePanel} className="btn-ghost">
                 <UserPlus size={16}/> Invite
               </button>
@@ -512,14 +580,18 @@ export function WorkspaceHomeSection({
                         </td>
                         <td className="px-3 py-2.5 text-[#40596b]">{member.scope}</td>
                         <td className="px-3 py-2.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => void revokeMember(member)}
-                            disabled={revokingMemberId === member.id}
-                            className="rounded-md px-2 py-1 text-[11px] font-semibold text-[#922f27] hover:bg-[#fdecec] disabled:opacity-50"
-                          >
-                            {revokingMemberId === member.id ? 'Revoking…' : 'Revoke access'}
-                          </button>
+                          {canManageMembers ? (
+                            <button
+                              type="button"
+                              onClick={() => void revokeMember(member)}
+                              disabled={revokingMemberId === member.id}
+                              className="rounded-md px-2 py-1 text-[11px] font-semibold text-[#922f27] hover:bg-[#fdecec] disabled:opacity-50"
+                            >
+                              {revokingMemberId === member.id ? 'Revoking…' : 'Revoke access'}
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-[#94a3b8]">View only</span>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -538,10 +610,13 @@ export function WorkspaceHomeSection({
               onChange={(event) => setWorkspaceName(event.target.value)}
               aria-label="Workspace name"
               placeholder="e.g. Client reporting"
-              className="min-w-[220px] flex-1 rounded-lg border border-[#d2dfe3] bg-white px-3 py-2 text-sm"
+              disabled={creatingWorkspace}
+              className="min-w-[220px] flex-1 rounded-lg border border-[#d2dfe3] bg-white px-3 py-2 text-sm disabled:opacity-60"
             />
-            <button disabled={!workspaceName.trim()} className="btn-primary disabled:opacity-50">Create workspace</button>
-            <button type="button" onClick={() => setShowCreateWorkspace(false)} className="btn-secondary">Cancel</button>
+            <button type="submit" disabled={!workspaceName.trim() || creatingWorkspace} className="btn-primary disabled:opacity-50">
+              {creatingWorkspace ? 'Creating…' : 'Create workspace'}
+            </button>
+            <button type="button" disabled={creatingWorkspace} onClick={() => setShowCreateWorkspace(false)} className="btn-secondary disabled:opacity-50">Cancel</button>
           </form>
         )}
 
@@ -721,9 +796,13 @@ export function WorkspaceHomeSection({
               {projects.length} {projects.length === 1 ? 'project' : 'projects'} in {activeWorkspace.name}
             </p>
           </div>
-          <button type="button" onClick={onStartProject} className="btn-secondary">
-            <FolderPlus size={16}/> Start a project
-          </button>
+          {canCreateProjects ? (
+            <button type="button" onClick={onStartProject} className="btn-secondary">
+              <FolderPlus size={16}/> Start a project
+            </button>
+          ) : (
+            <p className="max-w-xs text-right text-[11px] text-[#64748b]">{denyReason('create_project')}</p>
+          )}
         </div>
 
         {!projects.length && (
@@ -733,11 +812,15 @@ export function WorkspaceHomeSection({
             </div>
             <h3 className="mt-4 font-semibold text-[#142a3d]">No projects here yet</h3>
             <p className="mx-auto mt-1 max-w-md text-sm text-[#64748b]">
-              Start a project to choose its IFRS standard, then keep its imported files and work together here.
+              {canCreateProjects
+                ? 'Start a project to choose its IFRS standard, then keep its imported files and work together here.'
+                : denyReason('create_project')}
             </p>
-            <button type="button" onClick={onStartProject} className="btn-primary mt-5">
-              <FolderPlus size={16}/> Create your first project
-            </button>
+            {canCreateProjects && (
+              <button type="button" onClick={onStartProject} className="btn-primary mt-5">
+                <FolderPlus size={16}/> Create your first project
+              </button>
+            )}
           </div>
         )}
 
