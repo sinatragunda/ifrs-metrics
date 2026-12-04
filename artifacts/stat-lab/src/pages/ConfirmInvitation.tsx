@@ -16,8 +16,6 @@ function invitationSignUpUrl(email?: string ,unsafeMetadata? : SignUpUnsafeMetad
 
   params.set('returnTo','sign-up-complete');
 
-  alert("params set "+params);
-
   return `${window.location.origin}${basePath}/sign-up?${params}`;
 }
 
@@ -43,8 +41,6 @@ export function ConfirmInvitationPage() {
       .then((res :any) => {
         if (cancelled) return;
 
-        //alert("confirmed inviation response "+JSON.stringify(res));
-
         const member = parseWorkspaceMember(res);
         if (member) storeInvitationMember(member);
 
@@ -53,6 +49,14 @@ export function ConfirmInvitationPage() {
 
         // Full navigation so Clerk remounts SignUp with invitation initialValues
         // (SPA setLocation was bouncing signed-in sessions to /workspace).
+        const userAlreadyExist = res?.user_already_exists ?? false;
+
+        if(userAlreadyExist) {
+            const loginUrl =  `${window.location.origin}${basePath}/login`;
+            window.location.assign(loginUrl);
+            return;
+        }
+
         const unsafeMetadata = {
             'post_event':'workspace_membership_join',
             'invitation_id' : res?.invitation_id,

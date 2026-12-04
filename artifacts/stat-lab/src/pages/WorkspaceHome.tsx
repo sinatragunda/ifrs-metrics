@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type C
 import { ArrowRight, FileSpreadsheet, FolderOpen, FolderPlus, UserPlus, Users, X } from 'lucide-react';
 import { useSessionUser } from '@/auth/session';
 import {
-  addProjectCollaborator,
+  addProjectCollaborators,
   collaboratorsForProject,
   removeProjectCollaborator,
   visibleProjectsInWorkspace,
@@ -79,7 +79,9 @@ export function WorkspaceHomeSection({
   const [scopesLoading, setScopesLoading] = useState(false);
   const [inviteFeedback, setInviteFeedback] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
   const [collaboratorsProject, setCollaboratorsProject] = useState<Project | null>(null);
-  const [collaboratorEmail, setCollaboratorEmail] = useState('');
+  const [collaboratorEmailChips, setCollaboratorEmailChips] = useState<string[]>([]);
+  const [collaboratorEmailDraft, setCollaboratorEmailDraft] = useState('');
+  const collaboratorEmailInputRef = useRef<HTMLInputElement>(null);
   const [collaboratorFeedback, setCollaboratorFeedback] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
   const [inviteRevision, setInviteRevision] = useState(0);
   const [showMembers, setShowMembers] = useState(false);
@@ -244,6 +246,15 @@ export function WorkspaceHomeSection({
         .finally(finish);
   };
 
+  const resetInviteForm = () => {
+    setInviteEmailChips([]);
+    setInviteEmailDraft('');
+    setInviteProjectIds([]);
+    setInviteRoleId('');
+    setInviteFeedback(null);
+    setWorkspaceScopes([]);
+  };
+
   const toggleInvitePanel = () => {
     setShowInvite((open) => {
       const next = !open;
@@ -255,6 +266,12 @@ export function WorkspaceHomeSection({
       return next;
     });
   };
+
+  // Clear draft invite list only when the invite panel is closed (not on failed send).
+  useEffect(() => {
+    if (showInvite) return;
+    resetInviteForm();
+  }, [showInvite]);
 
   useEffect(() => {
     if (!showInvite || !user) return;
@@ -342,13 +359,68 @@ export function WorkspaceHomeSection({
 
   const closeCollaborators = () => {
     setCollaboratorsProject(null);
-    setCollaboratorEmail('');
+    setCollaboratorEmailChips([]);
+    setCollaboratorEmailDraft('');
     setCollaboratorFeedback(null);
+  };
+
+  const commitCollaboratorEmails = (raw: string) => {
+    const candidates = parseInviteEmails(raw);
+    if (!candidates.length) return false;
+
+    const invalid = candidates.filter((email) => !EMAIL_PATTERN.test(email));
+    if (invalid.length) {
+      setCollaboratorFeedback({
+        kind: 'error',
+        message: `Enter a full email before adding${invalid.length === 1 ? '' : ' these'}: ${invalid.join(', ')}`,
+      });
+      return false;
+    }
+
+    setCollaboratorEmailChips((current) => {
+      const next = [...current];
+      for (const email of candidates) {
+        if (!next.includes(email)) next.push(email);
+      }
+      return next;
+    });
+    setCollaboratorFeedback(null);
+    setCollaboratorEmailDraft('');
+    return true;
+  };
+
+  const removeCollaboratorEmailChip = (email: string) => {
+    setCollaboratorEmailChips((current) => current.filter((item) => item !== email));
+  };
+
+  const handleCollaboratorEmailKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter' || event.key === ',' || event.key === ' ' || event.key === 'Tab') {
+      const draft = collaboratorEmailDraft.trim();
+      if (!draft) {
+        if (event.key === 'Enter') event.preventDefault();
+        return;
+      }
+      event.preventDefault();
+      commitCollaboratorEmails(draft);
+      return;
+    }
+
+    if (event.key === 'Backspace' && !collaboratorEmailDraft && collaboratorEmailChips.length) {
+      event.preventDefault();
+      setCollaboratorEmailChips((current) => current.slice(0, -1));
+    }
+  };
+
+  const handleCollaboratorEmailPaste = (event: ClipboardEvent<HTMLInputElement>) => {
+    const text = event.clipboardData.getData('text');
+    if (!/[,\s;]/.test(text) && !text.includes('@')) return;
+    event.preventDefault();
+    commitCollaboratorEmails(`${collaboratorEmailDraft} ${text}`);
   };
 
   useEffect(() => {
     if (!collaboratorsProject) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') closeCollaborators();
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -384,30 +456,24 @@ export function WorkspaceHomeSection({
     const selectedRole = workspaceScopes.find((scope) => scope.id === inviteRoleId) ?? null;
     const invitedAt = new Date().toISOString();
     const invites: PendingInvite[] = emails.map((email, index) => ({
+      id: `invite-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 7)}`,
       email,
-      workspaceId: activeWorkspace.workspaceId,
+      workspaceId: String(activeWorkspace.workspaceId ?? activeWorkspaceId),
       projectIds: inviteProjectIds,
       roleId: selectedRole?.id ?? inviteRoleId,
       roleName: selectedRole?.name ?? inviteRoleId,
+      invitedAt,
     }));
-    try {
-        const success_callback = ()=>{
-            showSuccessPopup('Invites were sent successfully.');
-            bumpInvites();
-            const people = emails.length === 1 ? emails[0] : `${emails.length} people`;
-            const count = inviteProjectIds.length;
-
-            setInviteEmailChips([]);
-            setInviteEmailDraft('');
-            setInviteProjectIds([]);
-            setShowInvite(false);
-        };
-
-        sendPendingInvites(success_callback, [...invites]);
-
-    } catch {
-      setInviteFeedback({ kind: 'error', message: 'Could not save the invite in this browser.' });
-    }
+    void sendPendingInvites(() => {
+      showSuccessPopup('Invites were sent successfully.');
+      bumpInvites();
+      setShowInvite(false);
+    }, [...invites]).catch((error: unknown) => {
+      setInviteFeedback({
+        kind: 'error',
+        message: error instanceof Error ? error.message.replace(/^HTTP\s+/, '') : 'Could not send the invite. Try again.',
+      });
+    });
   };
 
   const projectCollaborators = inviteRevision >= 0 && collaboratorsProject
@@ -417,19 +483,47 @@ export function WorkspaceHomeSection({
   const addCollaborator = (event: FormEvent) => {
     event.preventDefault();
     if (!collaboratorsProject) return;
-    const email = collaboratorEmail.trim().toLowerCase();
-    if (!EMAIL_PATTERN.test(email)) {
-      setCollaboratorFeedback({ kind: 'error', message: 'Enter a valid email address.' });
+
+    let emails = collaboratorEmailChips;
+    const draft = collaboratorEmailDraft.trim();
+    if (draft) {
+      if (!EMAIL_PATTERN.test(draft.toLowerCase())) {
+        setCollaboratorFeedback({ kind: 'error', message: 'Finish the current email or remove it before sending.' });
+        return;
+      }
+      const normalized = draft.toLowerCase();
+      emails = emails.includes(normalized) ? emails : [...emails, normalized];
+      setCollaboratorEmailChips(emails);
+      setCollaboratorEmailDraft('');
+    }
+
+    if (!emails.length) {
+      setCollaboratorFeedback({ kind: 'error', message: 'Enter at least one email address.' });
       return;
     }
-    try {
-      addProjectCollaborator(collaboratorsProject.id, collaboratorsProject.workspaceId || activeWorkspace.id, email);
-      bumpInvites();
-      setCollaboratorEmail('');
-      setCollaboratorFeedback({ kind: 'success', message: `Added ${email} to this project.` });
-    } catch {
-      setCollaboratorFeedback({ kind: 'error', message: 'Could not save the collaborator in this browser.' });
+
+    const workspaceId = String(collaboratorsProject.workspaceId || activeWorkspaceId || '');
+    if (!workspaceId) {
+      setCollaboratorFeedback({ kind: 'error', message: 'Could not resolve the workspace for this project.' });
+      return;
     }
+
+    void addProjectCollaborators(collaboratorsProject.id, workspaceId, emails)
+      .then(() => {
+        bumpInvites();
+        showSuccessPopup(
+          emails.length === 1
+            ? `Added ${emails[0]} to this project.`
+            : `Added ${emails.length} people to this project.`,
+        );
+        closeCollaborators();
+      })
+      .catch((error: unknown) => {
+        setCollaboratorFeedback({
+          kind: 'error',
+          message: error instanceof Error ? error.message.replace(/^HTTP\s+/, '') : 'Could not send collaborator invites. Try again.',
+        });
+      });
   };
 
   const removeCollaborator = (email: string) => {
@@ -783,7 +877,7 @@ export function WorkspaceHomeSection({
                 Cancel
               </button>
             </div>
-            <p className="text-[11px] text-[#64748b]">Invites are stored in this browser for now. Roles load from `/workspace/template` when available.</p>
+            <p className="text-[11px] text-[#64748b]">A failed send keeps your email list. Closing this panel clears the draft; roles reload the next time you open Invite.</p>
           </form>
         )}
       </div>
@@ -861,7 +955,8 @@ export function WorkspaceHomeSection({
                     type="button"
                     onClick={() => {
                       setCollaboratorsProject(project);
-                      setCollaboratorEmail('');
+                      setCollaboratorEmailChips([]);
+                      setCollaboratorEmailDraft('');
                       setCollaboratorFeedback(null);
                     }}
                     className="btn-ghost !px-2 !py-1 !text-[10px]"
@@ -901,7 +996,9 @@ export function WorkspaceHomeSection({
 
             <div className="mt-4 max-h-56 space-y-1 overflow-y-auto rounded-xl border border-[#d2dfe3] bg-[#f8faf9] p-2">
               {!projectCollaborators.length && (
-                <p className="px-2 py-3 text-sm text-[#64748b]">No collaborators yet. Add someone by email below.</p>
+                <p className="px-2 py-3 text-sm text-[#64748b]">
+                  Invites are sent immediately and are not kept in this browser. Use Members on the workspace for current access.
+                </p>
               )}
               {projectCollaborators.map((person) => (
                 <div
@@ -910,7 +1007,9 @@ export function WorkspaceHomeSection({
                 >
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold text-[#142a3d]">{person.email}</p>
-                    <p className="text-[11px] text-[#64748b]">Invited {new Date(person.invitedAt).toLocaleDateString()}</p>
+                    <p className="text-[11px] text-[#64748b]">
+                      Invited {person.invitedAt ? new Date(person.invitedAt).toLocaleDateString() : 'just now'}
+                    </p>
                   </div>
                   <button
                     type="button"
@@ -924,22 +1023,61 @@ export function WorkspaceHomeSection({
             </div>
 
             <form onSubmit={addCollaborator} className="mt-4 space-y-2">
-              <label htmlFor="collaborator-email" className="block text-[10px] font-bold uppercase tracking-[.12em] text-[#64748b]">
-                Add collaborator
+              <label htmlFor="collaborator-emails" className="block text-[10px] font-bold uppercase tracking-[.12em] text-[#64748b]">
+                Add collaborators
               </label>
-              <div className="flex flex-wrap gap-2">
+              <div
+                className="flex min-h-[44px] w-full cursor-text flex-wrap items-center gap-1.5 rounded-lg border border-[#d2dfe3] bg-white px-2.5 py-2"
+                onClick={() => collaboratorEmailInputRef.current?.focus()}
+              >
+                {collaboratorEmailChips.map((email) => (
+                  <span
+                    key={email}
+                    className="inline-flex max-w-full items-center gap-1 rounded-md border border-[#9bbeb7] bg-[#dcece8] px-2 py-1 text-[12px] font-medium text-[#095e55]"
+                  >
+                    <span className="min-w-0 truncate">{email}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${email}`}
+                      title={`Remove ${email}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        removeCollaboratorEmailChip(email);
+                      }}
+                      className="grid h-4 w-4 shrink-0 place-items-center rounded-sm text-[#095e55] hover:bg-[#c5ddd7]"
+                    >
+                      <X size={11} strokeWidth={2.5} />
+                    </button>
+                  </span>
+                ))}
                 <input
-                  id="collaborator-email"
-                  type="email"
-                  value={collaboratorEmail}
-                  onChange={(event) => setCollaboratorEmail(event.target.value)}
-                  placeholder="colleague@company.com"
-                  className="min-w-[180px] flex-1 rounded-lg border border-[#d2dfe3] bg-white px-3 py-2 text-sm"
+                  id="collaborator-emails"
+                  ref={collaboratorEmailInputRef}
+                  type="text"
+                  inputMode="email"
+                  autoComplete="email"
+                  value={collaboratorEmailDraft}
+                  onChange={(event) => setCollaboratorEmailDraft(event.target.value)}
+                  onKeyDown={handleCollaboratorEmailKeyDown}
+                  onPaste={handleCollaboratorEmailPaste}
+                  onBlur={() => {
+                    if (collaboratorEmailDraft.trim()) commitCollaboratorEmails(collaboratorEmailDraft);
+                  }}
+                  placeholder={collaboratorEmailChips.length ? 'Add another email' : 'colleague@company.com, teammate@company.com'}
+                  className="min-w-[140px] flex-1 border-0 bg-transparent px-1 py-0.5 text-sm outline-none placeholder:text-[#94a3b8]"
                 />
-                <button type="submit" disabled={!collaboratorEmail.trim()} className="btn-primary disabled:opacity-50">
-                  <UserPlus size={14}/> Add
-                </button>
               </div>
+              <p className="text-[11px] text-[#64748b]">
+                Paste or type several emails (comma, space, or Enter), then press Send.
+              </p>
+              <button
+                type="submit"
+                disabled={!collaboratorEmailChips.length && !collaboratorEmailDraft.trim()}
+                className="btn-primary disabled:opacity-50"
+              >
+                <UserPlus size={14}/>
+                Send{(collaboratorEmailChips.length + (collaboratorEmailDraft.trim() ? 1 : 0)) > 1 ? ` (${collaboratorEmailChips.length + (collaboratorEmailDraft.trim() ? 1 : 0)})` : ''}
+              </button>
               {collaboratorFeedback && (
                 <p
                   role="status"

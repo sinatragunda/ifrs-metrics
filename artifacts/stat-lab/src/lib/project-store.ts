@@ -127,21 +127,28 @@ function extractProjects(payload: unknown, workspaceId: string): Project[] {
     .filter((project): project is Project => Boolean(project));
 }
 
-/** Loads projects for a workspace via http-service. */
+/** Loads every project the signed-in user can access (owned, workspace, or ProjectMember). */
+export async function fetchUserProjects(): Promise<Project[]> {
+  if (!PROJECTS_API_URL) return [];
+  const payload = await httpService.get(PROJECTS_API_URL);
+  return extractProjects(payload, '');
+}
+
+/** Loads projects for a workspace via http-service (includes ProjectMember access). */
 export async function fetchWorkspaceProjects(workspaceId: string): Promise<Project[]> {
   if (!workspaceId) return [];
+
+  // Prefer the user-wide list so ProjectMember projects from this workspace are included,
+  // then keep only rows for the requested workspace.
+  if (PROJECTS_API_URL) {
+    const all = await fetchUserProjects();
+    return all.filter((project) => String(project.workspaceId ?? '') === String(workspaceId));
+  }
 
   if (WORKSPACE_API_URL) {
     const payload = await httpService.get(
       `${WORKSPACE_API_URL}/${encodeURIComponent(workspaceId)}/projects`,
     );
-    return extractProjects(payload, workspaceId);
-  }
-
-  if (PROJECTS_API_URL) {
-    const payload = await httpService.get(PROJECTS_API_URL, {
-      query: { workspace_id: workspaceId },
-    });
     return extractProjects(payload, workspaceId);
   }
 
@@ -176,6 +183,34 @@ export function mergeWorkspaceProjects(
     projects: [...others, ...mergedProjects],
     activeWorkspaceId: workspaceId,
     activeProjectId: keepActive ? store.activeProjectId : (mergedProjects[0]?.id ?? null),
+    activeFileId: keepActive ? store.activeFileId : null,
+  };
+}
+
+/** Replaces the full project list with every project the user can access (any workspace). */
+export function mergeUserProjects(store: ProjectStore, projects: Project[]): ProjectStore {
+  const previousById = new Map(store.projects.map((project) => [project.id, project]));
+  const mergedProjects = projects.map((project) => {
+    const previous = previousById.get(project.id);
+    return {
+      ...project,
+      ifrsStandard: project.ifrsStandard ?? previous?.ifrsStandard,
+      files: project.files.length ? project.files : (previous?.files ?? project.files),
+    };
+  });
+  const keepActive = Boolean(
+    store.activeProjectId && mergedProjects.some((project) => project.id === store.activeProjectId),
+  );
+  const inActiveWorkspace = mergedProjects.filter(
+    (project) => String(project.workspaceId ?? '') === String(store.activeWorkspaceId ?? ''),
+  );
+
+  return {
+    ...store,
+    projects: mergedProjects,
+    activeProjectId: keepActive
+      ? store.activeProjectId
+      : (inActiveWorkspace[0]?.id ?? mergedProjects[0]?.id ?? null),
     activeFileId: keepActive ? store.activeFileId : null,
   };
 }

@@ -10,7 +10,9 @@ import { visibleProjectsInWorkspace, visibleWorkspaces } from '@/lib/project-acc
 import { httpService } from '@/lib/http-service';
 import {
   fetchWorkspaceProjects,
+  fetchUserProjects,
   fetchWorkspacesIntoStore,
+  mergeUserProjects,
   mergeWorkspaceProjects,
   parseProject,
   readProjectStore,
@@ -348,18 +350,22 @@ export function Workspace() {
 
   useEffect(() => {
     const workspaceId = projectStore.activeWorkspaceId;
-    if (!workspaceId) return;
+    if (!workspaceId || !user) return;
 
     let cancelled = false;
-    void fetchWorkspaceProjects(workspaceId)
+    // Load every accessible project (owned + workspace member + ProjectMember).
+    void fetchUserProjects()
       .then((projects) => {
         if (cancelled) return;
         setProjectStore((old) => {
           if (old.activeWorkspaceId !== workspaceId) return old;
-          return mergeWorkspaceProjects(old, workspaceId, projects);
+          return mergeUserProjects(old, projects);
         });
+        const inWorkspace = projects.filter(
+          (project) => String(project.workspaceId ?? '') === String(workspaceId),
+        );
         setExpandedProjects((current) => {
-          const firstId = projects[0]?.id;
+          const firstId = inWorkspace[0]?.id;
           if (!firstId || current.includes(firstId)) return current;
           return [...current, firstId];
         });
@@ -372,7 +378,7 @@ export function Workspace() {
     return () => {
       cancelled = true;
     };
-  }, [projectStore.activeWorkspaceId]);
+  }, [projectStore.activeWorkspaceId, user]);
 
   useEffect(() => {
     if (!projectManagerOpen && !pendingImport) return;

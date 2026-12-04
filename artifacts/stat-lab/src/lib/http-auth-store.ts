@@ -30,7 +30,6 @@ export function requestHttpAuth() {
 }
 
 export function resolveHttpAuth() {
-  if (!pendingPromise) return;
   isOpen = false;
   const resolve = resolvePending;
   pendingPromise = null;
@@ -41,7 +40,6 @@ export function resolveHttpAuth() {
 }
 
 export function rejectHttpAuth(reason?: unknown) {
-  if (!pendingPromise) return;
   isOpen = false;
   const reject = rejectPending;
   pendingPromise = null;
