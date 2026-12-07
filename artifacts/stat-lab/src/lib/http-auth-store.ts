@@ -1,6 +1,9 @@
 type Listener = (open: boolean) => void;
 
 let isOpen = false;
+/** Blocks Clerk router redirects for the in-page login popup (including briefly after close). */
+let blockClerkNavigation = false;
+let unblockTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingPromise: Promise<void> | null = null;
 let resolvePending: (() => void) | null = null;
 let rejectPending: ((reason?: unknown) => void) | null = null;
@@ -8,6 +11,22 @@ const listeners = new Set<Listener>();
 
 function emit() {
   for (const listener of listeners) listener(isOpen);
+}
+
+function clearUnblockTimer() {
+  if (unblockTimer != null) {
+    clearTimeout(unblockTimer);
+    unblockTimer = null;
+  }
+}
+
+export function isHttpAuthOpen() {
+  return isOpen;
+}
+
+/** True while the login popup owns navigation (open, or just closed after a successful sign-in). */
+export function shouldSuppressClerkNavigation() {
+  return isOpen || blockClerkNavigation;
 }
 
 export function subscribeHttpAuth(listener: Listener) {
@@ -20,7 +39,9 @@ export function subscribeHttpAuth(listener: Listener) {
 
 export function requestHttpAuth() {
   if (pendingPromise) return pendingPromise;
+  clearUnblockTimer();
   isOpen = true;
+  blockClerkNavigation = true;
   emit();
   pendingPromise = new Promise<void>((resolve, reject) => {
     resolvePending = resolve;
@@ -30,7 +51,19 @@ export function requestHttpAuth() {
 }
 
 export function resolveHttpAuth() {
+  if (!pendingPromise) {
+    isOpen = false;
+    emit();
+    return;
+  }
   isOpen = false;
+  // Keep blocking Clerk redirects until after the waiting request retries.
+  blockClerkNavigation = true;
+  clearUnblockTimer();
+  unblockTimer = setTimeout(() => {
+    blockClerkNavigation = false;
+    unblockTimer = null;
+  }, 2500);
   const resolve = resolvePending;
   pendingPromise = null;
   resolvePending = null;
@@ -40,7 +73,16 @@ export function resolveHttpAuth() {
 }
 
 export function rejectHttpAuth(reason?: unknown) {
+  if (!pendingPromise) {
+    isOpen = false;
+    blockClerkNavigation = false;
+    clearUnblockTimer();
+    emit();
+    return;
+  }
   isOpen = false;
+  blockClerkNavigation = false;
+  clearUnblockTimer();
   const reject = rejectPending;
   pendingPromise = null;
   resolvePending = null;

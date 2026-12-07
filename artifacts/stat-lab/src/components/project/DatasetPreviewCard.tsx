@@ -31,6 +31,9 @@ export function DatasetPreviewCard({
   onDownload,
   onError,
 }: DatasetPreviewCardProps) {
+  const columns = dataset?.columns ?? [];
+  const rows = visibleRows ?? [];
+  const datasetRows = dataset?.rows ?? [];
   const [editingColumnIndex, setEditingColumnIndex] = useState<number | null>(null);
   const [editingCell, setEditingCell] = useState<{ rowIndex: number; columnName: string } | null>(null);
   const [editValue, setEditValue] = useState('');
@@ -45,12 +48,12 @@ export function DatasetPreviewCard({
     if (!canUpdateFile) return;
     setEditingCell(null);
     setEditingColumnIndex(columnIndex);
-    setEditValue(dataset.columns[columnIndex]?.name ?? '');
+    setEditValue(columns[columnIndex]?.name ?? '');
   };
 
   const saveColumnEdit = () => {
     if (editingColumnIndex === null) return;
-    const currentColumn = dataset.columns[editingColumnIndex];
+    const currentColumn = columns[editingColumnIndex];
     if (!currentColumn) return;
     const nextName = editValue.trim();
 
@@ -60,24 +63,24 @@ export function DatasetPreviewCard({
       return;
     }
 
-    if (dataset.columns.some((column, index) => index !== editingColumnIndex && column.name === nextName)) {
+    if (columns.some((column, index) => index !== editingColumnIndex && column.name === nextName)) {
       onError('Column names must be unique.');
       cancelEdit();
       return;
     }
 
-    const nextColumns = dataset.columns.map((column, index) =>
+    const nextColumns = columns.map((column, index) =>
       index === editingColumnIndex ? { ...column, name: nextName } : column,
     );
-    const nextRows = dataset.rows.map((row) => {
-      const entries = dataset.columns.map((column, index) => [
+    const nextRows = datasetRows.map((row) => {
+      const entries = columns.map((column, index) => [
         index === editingColumnIndex ? nextName : column.name,
         row[column.name],
       ] as const);
       return Object.fromEntries(entries);
     });
 
-    onDatasetChange({ ...dataset, columns: nextColumns, rows: nextRows });
+    onDatasetChange({ ...dataset, name: dataset?.name || 'Dataset', columns: nextColumns, rows: nextRows });
     cancelEdit();
   };
 
@@ -85,17 +88,17 @@ export function DatasetPreviewCard({
     if (!canUpdateFile) return;
     setEditingColumnIndex(null);
     setEditingCell({ rowIndex, columnName });
-    const value = visibleRows[rowIndex]?.[columnName];
+    const value = rows[rowIndex]?.[columnName];
     setEditValue(value === null || value === undefined ? '' : String(value));
   };
 
   const saveCellEdit = () => {
     if (!editingCell) return;
-    const column = dataset.columns.find((item) => item.name === editingCell.columnName);
+    const column = columns.find((item) => item.name === editingCell.columnName);
     if (!column) return;
 
-    const sourceRow = visibleRows[editingCell.rowIndex];
-    const datasetRowIndex = sourceRow ? dataset.rows.indexOf(sourceRow) : -1;
+    const sourceRow = rows[editingCell.rowIndex];
+    const datasetRowIndex = sourceRow ? datasetRows.indexOf(sourceRow) : -1;
     if (datasetRowIndex < 0) {
       cancelEdit();
       return;
@@ -118,10 +121,10 @@ export function DatasetPreviewCard({
       nextValue = null;
     }
 
-    const nextRows = dataset.rows.map((row, rowIndex) =>
+    const nextRows = datasetRows.map((row, rowIndex) =>
       rowIndex === datasetRowIndex ? { ...row, [editingCell.columnName]: nextValue } : row,
     );
-    onDatasetChange({ ...dataset, rows: nextRows });
+    onDatasetChange({ ...dataset, name: dataset?.name || 'Dataset', columns, rows: nextRows });
     cancelEdit();
   };
 
@@ -135,7 +138,7 @@ export function DatasetPreviewCard({
           <div>
             <h2 className="text-sm font-bold text-[#142a3d]">Dataset preview</h2>
             <p className="text-[11px] text-[#64748b]">
-              {dataset.name} <span className="px-1">·</span> {appliedFilter ? `${visibleRows.length} filtered rows` : 'All rows'}
+              {dataset?.name || 'Dataset'} <span className="px-1">·</span> {appliedFilter ? `${rows.length} filtered rows` : 'All rows'}
             </p>
           </div>
         </div>
@@ -173,7 +176,7 @@ export function DatasetPreviewCard({
       </div>
       <div className="fine-grid border-b border-[#e7edef] px-5 py-3">
         <div className="flex items-center gap-2 overflow-x-auto">
-          {dataset.columns.map((column, index) => (
+          {columns.map((column, index) => (
             <div key={column.name} data-testid={`field-chip-${index}`} className="flex shrink-0 items-center gap-2 rounded-md border border-[#d2dfe3] bg-[#ffffff]/95 px-2.5 py-1.5">
               <span className={`h-1.5 w-1.5 rounded-full ${column.type === 'number' ? 'bg-[#147b69]' : 'bg-[#52687a]'}`}/>
               <span className="mono text-[10px] text-[#40596b]">{column.name}</span>
@@ -183,11 +186,11 @@ export function DatasetPreviewCard({
         </div>
       </div>
       <div className="overflow-x-auto">
-        {visibleRows.length ? (
+        {rows.length ? (
           <table className="w-full min-w-[680px] border-collapse text-left">
             <thead>
               <tr className="bg-[#f4f8f8]">
-                {dataset.columns.map((column, columnIndex) => (
+                {columns.map((column, columnIndex) => (
                   <th key={column.name} className="border-b border-[#d2dfe3] px-4 py-2.5 text-[10px] font-semibold uppercase tracking-[.1em] text-[#64748b]">
                     {editingColumnIndex === columnIndex ? (
                       <input
@@ -216,9 +219,9 @@ export function DatasetPreviewCard({
               </tr>
             </thead>
             <tbody>
-              {visibleRows.slice(0, 12).map((row, rowIndex) => (
+              {rows.slice(0, 12).map((row, rowIndex) => (
                 <tr data-testid={`row-dataset-${rowIndex}`} key={rowIndex} className="border-b border-[#e7edef] last:border-0 hover:bg-[#f4f8f8]">
-                  {dataset.columns.map((column) => {
+                  {columns.map((column) => {
                     const isEditing = editingCell?.rowIndex === rowIndex && editingCell.columnName === column.name;
                     return (
                       <td data-testid={`cell-${rowIndex}-${column.name}`} key={column.name} className={`px-4 py-2.5 text-xs ${column.type === 'number' ? 'mono text-[#40596b]' : 'text-[#40596b]'}`}>
@@ -241,7 +244,9 @@ export function DatasetPreviewCard({
                             className={`w-full text-left ${canUpdateFile ? 'cursor-text' : 'cursor-default'}`}
                             title={canUpdateFile ? 'Double-click to edit' : undefined}
                           >
-                            {row[column.name] === null ? <span className="text-[#94a3b8]">Missing</span> : String(row[column.name])}
+                            {row[column.name] === null || row[column.name] === undefined
+                              ? <span className="text-[#94a3b8]">Missing</span>
+                              : String(row[column.name])}
                           </button>
                         )}
                       </td>
@@ -260,7 +265,7 @@ export function DatasetPreviewCard({
         )}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e7edef] px-5 py-3 text-[10px] text-[#64748b]">
-        <span>Showing {Math.min(12, visibleRows.length)} of {visibleRows.length} rows</span>
+        <span>Showing {Math.min(12, rows.length)} of {rows.length} rows</span>
         {appliedFilter && <button data-testid="button-remove-filter" onClick={onClearFilter} className="btn-ghost !px-2 !py-1"><X size={12}/> Remove filter</button>}
       </div>
     </section>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { SignIn, useAuth, useClerk } from '@clerk/react';
+import { SignIn, useAuth, useClerk, useSession } from '@clerk/react';
 import { Link } from 'wouter';
 import { basePath } from '@/auth/clerk-config';
 import { httpService } from '@/lib/http-service';
@@ -9,10 +9,12 @@ export function HttpAuthDialog() {
   const [open, setOpen] = useState(false);
   const [ready, setReady] = useState(false);
   const { isLoaded, isSignedIn, getToken } = useAuth();
+  const { session } = useSession();
   const { signOut } = useClerk();
   const isSignedInRef = useRef(isSignedIn);
   isSignedInRef.current = isSignedIn;
   const preparedForOpenRef = useRef(false);
+  const completedRef = useRef(false);
 
   useEffect(() => {
     return subscribeHttpAuth(setOpen);
@@ -23,14 +25,13 @@ export function HttpAuthDialog() {
     if (!open) {
       setReady(false);
       preparedForOpenRef.current = false;
+      completedRef.current = false;
       return;
     }
     if (!isLoaded || preparedForOpenRef.current) return;
 
     let cancelled = false;
     preparedForOpenRef.current = true;
-    const redirectUrl = `${window.location.origin}${basePath}${window.location.pathname}${window.location.search}`
-      || window.location.href;
 
     void (async () => {
       setReady(false);
@@ -39,10 +40,14 @@ export function HttpAuthDialog() {
 
       if (isSignedInRef.current) {
         try {
-          // Clerk hides <SignIn /> while a session exists — clear it so the form can render.
-          await signOut({ redirectUrl });
+          // End the stale Clerk session without navigating — keep the active page mounted.
+          await signOut({ redirectUrl: null as unknown as string });
         } catch {
-          // Still show the form.
+          try {
+            await signOut();
+          } catch {
+            // Still show the form.
+          }
         }
       }
 
@@ -54,18 +59,19 @@ export function HttpAuthDialog() {
     };
   }, [open, isLoaded, signOut]);
 
-  // After the user completes sign-in in the dialog, resume the waiting request.
+  // After sign-in: token only — set it, close popup, do not route anywhere.
   useEffect(() => {
-    if (!open || !ready || !isLoaded || !isSignedIn) return;
+    if (!open || !ready || !isLoaded || !isSignedIn || completedRef.current) return;
     let cancelled = false;
     void (async () => {
       try {
         const token = await getToken();
-        if (cancelled) return;
-        if (token) {
-          httpService.setAuthToken(token);
-          resolveHttpAuth();
-        }
+        if (cancelled || !token) return;
+        completedRef.current = true;
+        httpService.setAuthToken(token);
+        httpService.setTokenGetter(() => getToken());
+        if (session?.id) httpService.setSessionId(session.id);
+        resolveHttpAuth();
       } catch {
         // Keep the form visible so the user can try again.
       }
@@ -73,7 +79,7 @@ export function HttpAuthDialog() {
     return () => {
       cancelled = true;
     };
-  }, [open, ready, isLoaded, isSignedIn, getToken]);
+  }, [open, ready, isLoaded, isSignedIn, getToken, session?.id]);
 
   // Block Escape / browser dismiss while auth is required.
   useEffect(() => {
@@ -89,8 +95,6 @@ export function HttpAuthDialog() {
   }, [open]);
 
   if (!open) return null;
-
-  const stayPath = `${basePath}${window.location.pathname}${window.location.search}` || '/';
 
   const leaveWithoutSigningIn = () => {
     rejectHttpAuth(new Error('Authentication required.'));
@@ -108,7 +112,7 @@ export function HttpAuthDialog() {
           <p className="text-[10px] font-bold uppercase tracking-[.15em] text-[#147b69]">Authentication required</p>
           <h2 id="http-auth-title" className="mt-1 text-lg font-bold text-[#142a3d]">Sign in to continue</h2>
           <p className="mt-1 text-xs text-[#64748b]">
-            Sign in or create an account to continue this request. This dialog cannot be dismissed.
+            Sign in to continue this request. You will stay on this page.
           </p>
         </div>
         {!isLoaded || !ready ? (
@@ -118,12 +122,8 @@ export function HttpAuthDialog() {
         ) : (
           <div className="rounded-xl bg-white p-2">
             <SignIn
-              routing="hash"
+              routing="virtual"
               signUpUrl={`${basePath}/sign-up`}
-              forceRedirectUrl={stayPath}
-              fallbackRedirectUrl={stayPath}
-              signUpForceRedirectUrl={stayPath}
-              signUpFallbackRedirectUrl={stayPath}
             />
           </div>
         )}

@@ -30,10 +30,20 @@ export type Saved = {
 
 export type ProjectFile = {
     id: string;
+    /** Display name in the sidebar — from API `datasetName` + `label`, or local import name. */
     name: string;
     importedAt: string;
-    dataset: Dataset;
-    mappings: { source: string; target: string }[];
+    /** Present for locally imported files; API-listed files may omit until content is loaded. */
+    dataset?: Dataset;
+    mappings?: { source: string; target: string }[];
+    datasetId?: string | number;
+    datasetName?: string;
+    label?: string;
+    versionId?: string | number;
+    kind?: string;
+    storagePath?: string;
+    sha256?: string;
+    size?: number;
 };
 
 export type Project = {

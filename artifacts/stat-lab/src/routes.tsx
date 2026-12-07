@@ -8,6 +8,7 @@ import { MarketplacePage } from '@/marketplace';
 import { ClerkSessionBridge, ClerkSetupPage, HomeRedirect, SignInPage, SignUpPage } from '@/auth/AuthPages';
 import { basePath, clerkAppearance, clerkProxyUrl, clerkPubKey } from '@/auth/clerk-config';
 import { SessionUserContext } from '@/auth/session';
+import { shouldSuppressClerkNavigation } from '@/lib/http-auth-store';
 import { AccountBillingRoute, AccountRoute } from '@/pages/AccountPages';
 import { CheckoutReviewPage } from '@/pages/CheckoutReviewPage';
 import { ConfirmInvitationPage } from '@/pages/ConfirmInvitation';
@@ -41,8 +42,28 @@ export function LocalRoutes() {
 }
 
 export function ClerkRoutes() {
-  const [, setLocation] = useLocation();
-  const stripBase = (path: string) => basePath && path.startsWith(basePath) ? path.slice(basePath.length) || '/' : path;
+  const [location, setLocation] = useLocation();
+  const stripBase = (path: string) => {
+    try {
+      // Clerk may pass absolute URLs (e.g. after dialog sign-in).
+      if (path.startsWith('http://') || path.startsWith('https://')) {
+        const url = new URL(path);
+        path = `${url.pathname}${url.search}${url.hash}`;
+      }
+    } catch {
+      // keep path as-is
+    }
+    return basePath && path.startsWith(basePath) ? path.slice(basePath.length) || '/' : path;
+  };
+  const navigateIfNeeded = (to: string, replace = false) => {
+    // Login popup: never follow Clerk redirects (e.g. to /workspace) — token + close only.
+    if (shouldSuppressClerkNavigation()) return;
+    const next = stripBase(to);
+    const current = `${location}${window.location.search}${window.location.hash}`;
+    if (next === location || next === current || next === `${location}${window.location.search}`) return;
+    if (replace) setLocation(next, { replace: true });
+    else setLocation(next);
+  };
   return <ClerkProvider
     publishableKey={clerkPubKey}
     proxyUrl={clerkProxyUrl}
@@ -50,8 +71,8 @@ export function ClerkRoutes() {
     signInUrl={`${basePath}/sign-in`}
     signUpUrl={`${basePath}/sign-up`}
     localization={{signIn:{start:{title:'Welcome back',subtitle:'Sign in to access your IFRS Metrics Workspace'}},signUp:{start:{title:'Create your account',subtitle:'Save and track your IFRS Metrics Workspace projects'}}}}
-    routerPush={(to) => setLocation(stripBase(to))}
-    routerReplace={(to) => setLocation(stripBase(to), { replace: true })}
+    routerPush={(to) => navigateIfNeeded(to, false)}
+    routerReplace={(to) => navigateIfNeeded(to, true)}
   >
     <ClerkSessionBridge>
       <HttpAuthDialog />

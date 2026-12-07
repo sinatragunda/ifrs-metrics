@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { SignIn, SignUp, useAuth, useClerk, useSession, useUser } from '@clerk/react';
 import { Show } from '@clerk/react';
 import { Link, Redirect, useSearch } from 'wouter';
@@ -8,6 +8,7 @@ import { basePath } from '@/auth/clerk-config';
 import { SessionUserContext, type SessionUser } from '@/auth/session';
 import { signOutAndClearTokens } from '@/auth/sign-out';
 import { httpService } from '@/lib/http-service';
+import { isHttpAuthOpen } from '@/lib/http-auth-store';
 import { readInvitationMember } from '@/lib/workspace-members';
 
 export function HomeRedirect() {
@@ -142,12 +143,17 @@ export function ClerkSessionBridge({ children }: { children: ReactNode }) {
   const { session } = useSession();
   const sessionId = session?.id ?? null;
   const [authReady, setAuthReady] = useState(false);
+  // Once the app has rendered, never swap it for a loading screen — the login popup
+  // must keep the active page mounted so the user can continue after signing in.
+  const hasRenderedAppRef = useRef(false);
 
   // Bind synchronously so child effects that fire API calls already see a getter.
   if (isLoaded && isSignedIn) {
     httpService.setTokenGetter(() => getToken());
     if (sessionId) httpService.setSessionId(sessionId);
-  } else if (isLoaded && !isSignedIn) {
+  } else if (isLoaded && !isSignedIn && !isHttpAuthOpen()) {
+    // While the auth dialog is open we may briefly be signed out; do not wipe tokens
+    // that the dialog / retry flow is about to replace.
     httpService.clearAuthToken();
   }
 
@@ -157,23 +163,25 @@ export function ClerkSessionBridge({ children }: { children: ReactNode }) {
       return;
     }
     if (!isSignedIn) {
-      httpService.clearAuthToken();
+      if (!isHttpAuthOpen()) {
+        httpService.clearAuthToken();
+      }
       setAuthReady(true);
       return;
     }
 
     let cancelled = false;
-    setAuthReady(false);
+    // Only block first paint on token bind — keep the mounted tree during re-auth.
+    if (!hasRenderedAppRef.current) {
+      setAuthReady(false);
+    }
     void bindHttpServiceAuth(getToken, { sessionId }).then((token) => {
       if (cancelled) return;
-      // Allow the app through once we have a concrete token (or keep waiting on next getToken change).
       setAuthReady(Boolean(token) || httpService.hasAuthToken);
     });
 
     return () => {
       cancelled = true;
-      // Do not clear here — cleanup on getToken identity churn was wiping auth.
-      // Tokens are cleared only when isSignedIn becomes false (above) or on sign-out.
     };
   }, [getToken, isLoaded, isSignedIn, sessionId]);
 
@@ -187,7 +195,12 @@ export function ClerkSessionBridge({ children }: { children: ReactNode }) {
       }
     : null;
 
-  if (!isLoaded || (isSignedIn && !authReady)) {
+  const showBootLoader = !isLoaded || (isSignedIn && !authReady && !hasRenderedAppRef.current);
+  if (!showBootLoader) {
+    hasRenderedAppRef.current = true;
+  }
+
+  if (showBootLoader) {
     return (
       <SessionUserContext.Provider value={sessionUser}>
         <div className="grid min-h-[100dvh] place-items-center bg-[#eef4f6] px-4 text-sm text-[#64748b]">

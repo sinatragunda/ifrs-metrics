@@ -72,7 +72,8 @@ export const columnLetter = (index: number) => {
   while (number > 0) { const remainder = (number - 1) % 26; label = String.fromCharCode(65 + remainder) + label; number = Math.floor((number - 1) / 26); }
   return `Column ${label}`;
 };
-export const nums = (rows: Dataset['rows'], field: string) => rows.map((r) => r[field]).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+export const nums = (rows: Dataset['rows'] | null | undefined, field: string) =>
+  (rows ?? []).map((r) => r[field]).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
 export const mean = (a: number[]) => a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0;
 export const variance = (a: number[]) => a.length > 1 ? a.reduce((s, v) => s + (v - mean(a)) ** 2, 0) / (a.length - 1) : 0;
 export const fmt = (n: number, digits = 2) => Number.isFinite(n) ? n.toLocaleString(undefined, { maximumFractionDigits: digits, minimumFractionDigits: digits }) : '—';
@@ -117,4 +118,24 @@ function regularizedBeta(x: number, a: number, b: number): number {
     : 1 - front * betaFraction(b, a, 1 - x) / b;
 }
 export const twoSidedTPValue = (t: number, degreesOfFreedom: number) => regularizedBeta(degreesOfFreedom / (degreesOfFreedom + t * t), degreesOfFreedom / 2, 0.5);
-export const numericFields = (d: Dataset) => d.columns.filter((c) => c.type === 'number').map((c) => c.name);
+export const numericFields = (d: Dataset | null | undefined) =>
+  (d?.columns ?? []).filter((c) => c.type === 'number').map((c) => c.name);
+
+/** Normalize a possibly incomplete dataset from storage/API so UI code can assume columns/rows exist. */
+export function ensureDataset(value: unknown, fallback: Dataset = demo): Dataset {
+  if (!value || typeof value !== 'object') return fallback;
+  const record = value as Partial<Dataset>;
+  const columns = Array.isArray(record.columns)
+    ? record.columns.filter((column) => column && typeof column.name === 'string')
+    : [];
+  const rows = Array.isArray(record.rows) ? record.rows : [];
+  const name = typeof record.name === 'string' && record.name.trim() ? record.name.trim() : fallback.name;
+  if (!columns.length) {
+    return {
+      name,
+      columns: fallback.columns,
+      rows: rows.length ? rows : fallback.rows,
+    };
+  }
+  return { name, columns, rows };
+}

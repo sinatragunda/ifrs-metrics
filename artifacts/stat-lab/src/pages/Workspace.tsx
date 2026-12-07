@@ -5,7 +5,7 @@ import * as XLSX from 'xlsx';
 import { useSessionUser } from '@/auth/session';
 import { DatasetPreviewCard } from '@/components/project/DatasetPreviewCard';
 import { UserAccountMenu } from '@/components/UserAccountMenu';
-import { catalog, columnLetter, demo, fmt, mean, numericFields, nums, toDataset, toDatasetFromMatrix, twoSidedTPValue, variance } from '@/lib/dataset';
+import { catalog, columnLetter, demo, ensureDataset, fmt, mean, numericFields, nums, toDataset, toDatasetFromMatrix, twoSidedTPValue, variance } from '@/lib/dataset';
 import { visibleProjectsInWorkspace, visibleWorkspaces } from '@/lib/project-access';
 import { httpService } from '@/lib/http-service';
 import {
@@ -242,10 +242,22 @@ export function Workspace() {
   }, []);
 
   const [saved, setSaved] = useState<Saved>(() => {
-    try { const value = localStorage.getItem('statlab-workspace-v1'); if (value) return JSON.parse(value) as Saved; } catch { /* recover with demo */ }
+    try {
+      const value = localStorage.getItem('statlab-workspace-v1');
+      if (value) {
+        const parsed = JSON.parse(value) as Partial<Saved>;
+        return {
+          dataset: ensureDataset(parsed.dataset),
+          results: Array.isArray(parsed.results) ? parsed.results : [],
+          messages: Array.isArray(parsed.messages) ? parsed.messages : [],
+        };
+      }
+    } catch { /* recover with demo */ }
     return { dataset: demo, results: [], messages: [] };
   });
-  const { dataset, results, messages } = saved;
+  const dataset = ensureDataset(saved.dataset);
+  const results = Array.isArray(saved.results) ? saved.results : [];
+  const messages = Array.isArray(saved.messages) ? saved.messages : [];
   const [activeTab, setActiveTab] = useState<'lab' | 'data' | 'results'>(() => {
     const onAppRoute = window.location.pathname.includes('/workspace/app');
     const store = readProjectStore();
@@ -264,7 +276,7 @@ export function Workspace() {
   const [numericField, setNumericField] = useState(numericFields(dataset)[0] || '');
   const [groupField, setGroupField] = useState(dataset.columns.find((c) => c.type === 'category')?.name || dataset.columns.find((c) => c.type !== 'number')?.name || '');
   const [outcomeField, setOutcomeField] = useState(numericFields(dataset)[1] || numericFields(dataset)[0] || '');
-  const [filterField, setFilterField] = useState(dataset.columns[1]?.name || '');
+  const [filterField, setFilterField] = useState(dataset.columns[1]?.name || dataset.columns[0]?.name || '');
   const [filterOp, setFilterOp] = useState('equals');
   const [filterValue, setFilterValue] = useState('');
   const [appliedFilter, setAppliedFilter] = useState<{ field: string; op: string; value: string } | null>(null);
@@ -400,14 +412,14 @@ export function Workspace() {
     const selectedProject = projectStore.projects.find((project) => project.id === projectStore.activeProjectId);
     const selectedFile = selectedProject?.files.find((file) => file.id === projectStore.activeFileId) ?? selectedProject?.files[0];
     if (!selectedFile) return;
-    setSaved({ dataset: selectedFile.dataset, results: [], messages: [] });
+    setSaved({ dataset: ensureDataset(selectedFile.dataset), results: [], messages: [] });
     if (projectStore.activeFileId !== selectedFile.id) setProjectStore((old) => ({ ...old, activeFileId: selectedFile.id }));
   }, []);
 
   useEffect(() => {
-    try { localStorage.setItem('statlab-workspace-v1', JSON.stringify(saved)); }
+    try { localStorage.setItem('statlab-workspace-v1', JSON.stringify({ ...saved, dataset })); }
     catch { setError('Browser storage is full. Export your current dataset before importing more data.'); }
-  }, [saved]);
+  }, [saved, dataset]);
   useEffect(() => {
     try { localStorage.setItem('ifrs-lab-sidebar-collapsed', String(sidebarCollapsed)); }
     catch { /* sidebar preference is optional */ }
@@ -416,13 +428,24 @@ export function Workspace() {
     try { localStorage.setItem('statlab-projects-v1', JSON.stringify(projectStore)); }
     catch { setError('Browser storage is full. Export or remove project files before importing more data.'); }
   }, [projectStore]);
-  useEffect(() => { setNumericField((old) => numericFields(dataset).includes(old) ? old : numericFields(dataset)[0] || ''); setOutcomeField((old) => numericFields(dataset).includes(old) ? old : numericFields(dataset)[1] || numericFields(dataset)[0] || ''); setGroupField((old) => dataset.columns.some((c) => c.name === old && c.type !== 'number') ? old : dataset.columns.find((c) => c.type === 'category')?.name || dataset.columns.find((c) => c.type !== 'number')?.name || ''); setFilterField((old) => dataset.columns.some((c) => c.name === old) ? old : dataset.columns[0]?.name || ''); }, [dataset]);
+  useEffect(() => {
+    const fields = numericFields(dataset);
+    setNumericField((old) => fields.includes(old) ? old : fields[0] || '');
+    setOutcomeField((old) => fields.includes(old) ? old : fields[1] || fields[0] || '');
+    setGroupField((old) => dataset.columns.some((c) => c.name === old && c.type !== 'number')
+      ? old
+      : dataset.columns.find((c) => c.type === 'category')?.name
+        || dataset.columns.find((c) => c.type !== 'number')?.name
+        || '');
+    setFilterField((old) => dataset.columns.some((c) => c.name === old) ? old : dataset.columns[0]?.name || '');
+  }, [dataset]);
   useEffect(() => { if (chatRef.current) chatRef.current.scrollTop = chatRef.current.scrollHeight; }, [messages]);
 
   const visibleRows = useMemo(() => {
-    if (!appliedFilter) return dataset.rows;
+    const rows = dataset.rows ?? [];
+    if (!appliedFilter) return rows;
     const { field, op, value } = appliedFilter;
-    return dataset.rows.filter((row) => {
+    return rows.filter((row) => {
       const actual = row[field];
       const a = typeof actual === 'number' ? actual : String(actual ?? '').toLowerCase();
       const b = typeof actual === 'number' ? Number(value) : value.toLowerCase();
@@ -475,7 +498,8 @@ export function Workspace() {
     if (!filterField) return;
     const next = { field: filterField, op: filterOp, value: filterValue };
     setAppliedFilter(next);
-    const rows = dataset.rows.filter((row) => {
+    const sourceRows = dataset.rows ?? [];
+    const rows = sourceRows.filter((row) => {
       const actual = row[filterField], a = typeof actual === 'number' ? actual : String(actual ?? '').toLowerCase(), b = typeof actual === 'number' ? Number(filterValue) : filterValue.toLowerCase();
       if (filterOp === 'equals') return a === b;
       if (filterOp === 'contains') return String(a).includes(String(b));
@@ -483,7 +507,7 @@ export function Workspace() {
       if (filterOp === 'less') return typeof a === 'number' && a < Number(b);
       return actual === null || actual === '';
     });
-    result('Row filter', `${rows.length} of ${dataset.rows.length} rows match ${filterField} ${filterOp} ${filterValue || '(blank)'}.`, { field: filterField, operator: filterOp, value: filterValue, matchingRows: rows.length, totalRows: dataset.rows.length }, false);
+    result('Row filter', `${rows.length} of ${sourceRows.length} rows match ${filterField} ${filterOp} ${filterValue || '(blank)'}.`, { field: filterField, operator: filterOp, value: filterValue, matchingRows: rows.length, totalRows: sourceRows.length }, false);
   };
   const runNamed = (name: string) => {
     if (!ensureWorkspacePermission('run')) return;
@@ -670,12 +694,12 @@ export function Workspace() {
   const selectProject = (project: Project) => {
     const file = project.files.find((item) => item.id === projectStore.activeFileId) ?? project.files[0];
     setProjectStore((old) => ({ ...old, activeProjectId: project.id, activeFileId: file?.id ?? null }));
-    if (file) setSaved({ dataset: file.dataset, results: [], messages: [] });
+    if (file) setSaved({ dataset: ensureDataset(file.dataset), results: [], messages: [] });
     setAppliedFilter(null);
   };
   const openProjectFile = (project: Project, file: ProjectFile) => {
     setProjectStore((old) => ({ ...old, activeProjectId: project.id, activeFileId: file.id }));
-    setSaved({ dataset: file.dataset, results: [], messages: [] });
+    setSaved({ dataset: ensureDataset(file.dataset), results: [], messages: [] });
     setAppliedFilter(null);
     setActiveTab('data');
     setProjectManagerOpen(false);
@@ -810,7 +834,8 @@ export function Workspace() {
   };
   const persistDataset = (nextDataset: Dataset) => {
     if (!ensureWorkspacePermission('update_files')) return;
-    setSaved((old) => ({ ...old, dataset: nextDataset }));
+    const safeDataset = ensureDataset(nextDataset);
+    setSaved((old) => ({ ...old, dataset: safeDataset }));
     setProjectStore((old) => {
       if (!old.activeProjectId || !old.activeFileId) return old;
       return {
@@ -821,7 +846,7 @@ export function Workspace() {
             ...project,
             files: project.files.map((file) => file.id !== old.activeFileId
               ? file
-              : { ...file, dataset: nextDataset }),
+              : { ...file, dataset: safeDataset }),
           }),
       };
     });
@@ -830,7 +855,7 @@ export function Workspace() {
   };
   const exportCsv = () => {
     const escaped = (v: unknown) => { const s = v === null || v === undefined ? '' : String(v); return /[",\r\n\t]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-    const body = [dataset.columns.map((c) => escaped(c.name)).join(','), ...dataset.rows.map((r) => dataset.columns.map((c) => escaped(r[c.name])).join(','))].join('\r\n');
+    const body = [dataset.columns.map((c) => escaped(c.name)).join(','), ...(dataset.rows ?? []).map((r) => dataset.columns.map((c) => escaped(r[c.name])).join(','))].join('\r\n');
     const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([body], { type:'text/csv;charset=utf-8' })); link.download = `${dataset.name.replace(/[^a-z0-9-_]+/gi, '-')}.csv`; link.click(); URL.revokeObjectURL(link.href);
   };
   const reset = () => { setSaved({ dataset:demo, results:[], messages:[] }); setAppliedFilter(null); setError(''); setActiveTab('data'); };
@@ -956,7 +981,10 @@ export function Workspace() {
                         ? <FolderOpen size={14} className="ms-folder-open shrink-0" fill="currentColor" />
                         : <Folder size={14} className="ms-folder shrink-0" fill="currentColor" />}
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[11px] font-medium text-[#1f2328]">{project.name}</span>
+                        <span className="block truncate text-[11px] font-medium text-[#1f2328]">
+                          {project.name}{' '}
+                          <span className="font-normal text-[#605e5c]">({project.files.length})</span>
+                        </span>
                         <span className="block truncate text-[9px] text-[#605e5c]">{project.ifrsStandard?.value}</span>
                       </span>
                     </button>
@@ -999,7 +1027,7 @@ export function Workspace() {
 
       {!sidebarCollapsed && <div className="mx-1 mt-6 border-t border-[#d8dde4] pt-4">
         <div className="mb-2 px-1 text-[10px] font-semibold uppercase tracking-[.08em] text-[#605e5c]">Open item</div>
-        <div className="flex items-start gap-2 rounded-[4px] border border-[#d8dde4] bg-white p-2.5"><Database size={14} className="mt-0.5 shrink-0 text-[#0078d4]"/><div className="min-w-0"><div className="truncate text-[11px] font-semibold text-[#1f2328]">{dataset.name}</div><div className="mt-0.5 text-[10px] text-[#605e5c]">{dataset.rows.length} rows · {dataset.columns.length} fields</div></div></div>
+        <div className="flex items-start gap-2 rounded-[4px] border border-[#d8dde4] bg-white p-2.5"><Database size={14} className="mt-0.5 shrink-0 text-[#0078d4]"/><div className="min-w-0"><div className="truncate text-[11px] font-semibold text-[#1f2328]">{dataset?.name}</div><div className="mt-0.5 text-[10px] text-[#605e5c]">{dataset?.rows.length} rows · {dataset?.columns.length} fields</div></div></div>
         <button data-testid="button-reset-demo" onClick={reset} className="mt-2 flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-[11px] text-[#323130] hover:bg-[#edebe9]"><Activity size={13} className="text-[#605e5c]"/> Reset to demo</button>
       </div>}
 
@@ -1208,7 +1236,7 @@ export function Workspace() {
             </div>
             {!activeProject && <p className="p-2 text-xs text-[#64748b]">Select or create a project to view its files.</p>}
             {activeProject && !activeProject.files.length && <p className="p-2 text-xs text-[#64748b]">This folder is empty. Import a CSV, TSV, or Excel file.</p>}
-            {activeProject?.files.map((file) => <button key={file.id} title={file.mappings.map((mapping) => `${mapping.target} ← ${mapping.source}`).join(', ')} onClick={() => openProjectFile(activeProject, file)} className={`mb-1 flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left ${projectStore.activeFileId === file.id ? 'bg-[#dcece8]' : 'hover:bg-[#f4f8f8]'}`}><FileSpreadsheet size={15} className="shrink-0 text-[#147b69]"/><span className="min-w-0 flex-1 truncate text-xs font-semibold text-[#40596b]">{file.name}</span><span className="shrink-0 text-[9px] text-[#64748b]">{file.dataset.rows.length} rows</span></button>)}
+            {activeProject?.files.map((file) => <button key={file.id} title={(file.mappings ?? []).map((mapping) => `${mapping.target} ← ${mapping.source}`).join(', ') || file.label || file.datasetName || file.name} onClick={() => openProjectFile(activeProject, file)} className={`mb-1 flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left ${projectStore.activeFileId === file.id ? 'bg-[#dcece8]' : 'hover:bg-[#f4f8f8]'}`}><FileSpreadsheet size={15} className="shrink-0 text-[#147b69]"/><span className="min-w-0 flex-1 truncate text-xs font-semibold text-[#40596b]">{file.name}</span><span className="shrink-0 text-[9px] text-[#64748b]">{file.dataset ? `${ensureDataset(file.dataset).rows.length} rows` : (file.label || 'server')}</span></button>)}
           </section>
         </div>
       </div>

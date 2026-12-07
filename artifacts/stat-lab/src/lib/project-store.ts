@@ -5,6 +5,7 @@ import {
   withSingleMainWorkspace,
   type IFRS_STANDARD,
   type Project,
+  type ProjectFile,
   type ProjectStore,
   type WorkspaceRecord,
 } from '@/lib/workspace-types';
@@ -20,6 +21,62 @@ function readString(...values: unknown[]) {
     if (typeof value === 'number' && Number.isFinite(value)) return String(value);
   }
   return '';
+}
+
+/** Sidebar / file-list label from API `datasetName` + `label`. */
+export function projectFileDisplayName(datasetName?: string, label?: string, fallback = 'Untitled file') {
+  const base = String(datasetName ?? '').trim();
+  const version = String(label ?? '').trim();
+  if (base && version) return `${base} · ${version}`;
+  return base || version || fallback;
+}
+
+/** Maps GET /projects `files[]` (or a local ProjectFile) into the store shape. */
+export function parseProjectFile(value: unknown): ProjectFile | null {
+  if (!value || typeof value !== 'object') return null;
+  const record = value as Record<string, unknown>;
+
+  const datasetName = readString(record.datasetName, record.dataset_name);
+  const label = readString(record.label);
+  const id = readString(
+    record.versionId,
+    record.version_id,
+    record.datasetId,
+    record.dataset_id,
+    record.id,
+  );
+  const existingName = readString(record.name);
+  const name = existingName || projectFileDisplayName(datasetName, label);
+  if (!id && !name) return null;
+
+  const dataset =
+    record.dataset && typeof record.dataset === 'object'
+      ? record.dataset as ProjectFile['dataset']
+      : undefined;
+  const mappings = Array.isArray(record.mappings)
+    ? record.mappings as ProjectFile['mappings']
+    : [];
+
+  const datasetIdRaw = record.datasetId ?? record.dataset_id;
+  const versionIdRaw = record.versionId ?? record.version_id;
+  const sizeRaw = Number(record.size);
+
+  return {
+    id: id || `${datasetName || name}-${label || 'file'}`,
+    name,
+    importedAt: readString(record.importedAt, record.imported_at, record.createdAt, record.created_at)
+      || new Date().toISOString(),
+    dataset,
+    mappings,
+    datasetId: datasetIdRaw == null || datasetIdRaw === '' ? undefined : datasetIdRaw as string | number,
+    datasetName: datasetName || undefined,
+    label: label || undefined,
+    versionId: versionIdRaw == null || versionIdRaw === '' ? undefined : versionIdRaw as string | number,
+    kind: readString(record.kind) || undefined,
+    storagePath: readString(record.storagePath, record.storage_path) || undefined,
+    sha256: readString(record.sha256) || undefined,
+    size: Number.isFinite(sizeRaw) ? sizeRaw : undefined,
+  };
 }
 
 function parseIfrsStandard(value: unknown): IFRS_STANDARD | undefined {
@@ -101,6 +158,12 @@ export function parseProject(value: unknown, fallbackWorkspaceId?: string): Proj
 
   const ifrsStandard = parseIfrsStandardFromProjectRecord(record);
 
+  const files = Array.isArray(record.files)
+    ? record.files
+      .map(parseProjectFile)
+      .filter((file): file is ProjectFile => Boolean(file))
+    : [];
+
   return {
     id: id || `${workspaceId}-${name}`,
     name: name || 'Untitled project',
@@ -109,7 +172,8 @@ export function parseProject(value: unknown, fallbackWorkspaceId?: string): Proj
     workspaceId,
     ownerId: readString(record.user_id, record.owner_id, record.ownerId) || undefined,
     ownerName: readString(record.owner_name, record.ownerName) || undefined,
-    files: Array.isArray(record.files) ? record.files as Project['files'] : [],
+    // Sidebar file list comes from GET /projects `files` (datasetName + label).
+    files,
   };
 }
 
@@ -171,6 +235,7 @@ export function mergeWorkspaceProjects(
     return {
       ...project,
       ifrsStandard: project.ifrsStandard ?? previous?.ifrsStandard,
+      // Prefer API `files` from /projects so the sidebar reflects server listings.
       files: project.files.length ? project.files : (previous?.files ?? project.files),
     };
   });
@@ -195,6 +260,7 @@ export function mergeUserProjects(store: ProjectStore, projects: Project[]): Pro
     return {
       ...project,
       ifrsStandard: project.ifrsStandard ?? previous?.ifrsStandard,
+      // Prefer API `files` from /projects so the sidebar reflects server listings.
       files: project.files.length ? project.files : (previous?.files ?? project.files),
     };
   });
