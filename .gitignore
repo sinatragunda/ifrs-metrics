@@ -55,6 +55,4 @@ Thumbs.db
 .local/
 
 # Local environment
-.env
-.env.*
 !.env.example
