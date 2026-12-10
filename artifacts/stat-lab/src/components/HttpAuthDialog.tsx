@@ -122,8 +122,9 @@ export function HttpAuthDialog() {
         ) : (
           <div className="rounded-xl bg-white p-2">
             <SignIn
-              routing="virtual"
-              signUpUrl={`${basePath}/sign-up`}
+              //routing="virtual"
+                routing="path"
+                signUpUrl={`${basePath}/sign-up`}
             />
           </div>
         )}
