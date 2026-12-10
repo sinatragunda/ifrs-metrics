@@ -8,6 +8,7 @@ import { UserAccountMenu } from '@/components/UserAccountMenu';
 import { catalog, columnLetter, demo, ensureDataset, fmt, mean, numericFields, nums, toDataset, toDatasetFromMatrix, twoSidedTPValue, variance } from '@/lib/dataset';
 import { visibleProjectsInWorkspace, visibleWorkspaces } from '@/lib/project-access';
 import { httpService } from '@/lib/http-service';
+import { loadProjectFileDataset } from '@/lib/project-file-cache';
 import {
   fetchWorkspaceProjects,
   fetchUserProjects,
@@ -283,6 +284,8 @@ export function Workspace() {
   const [prompt, setPrompt] = useState('');
   const [error, setError] = useState('');
   const [uploadBusy, setUploadBusy] = useState(false);
+  const [fileLoadBusy, setFileLoadBusy] = useState(false);
+  const fileLoadSeqRef = useRef(0);
   const [projectStore, setProjectStore] = useState<ProjectStore>(readProjectStore);
   const [projectManagerOpen, setProjectManagerOpen] = useState(false);
   const [projectNameInput, setProjectNameInput] = useState('');
@@ -691,18 +694,70 @@ export function Workspace() {
         return refreshWorkspaceProjects(created.id);
       }, (error) => showErrorPopup(error?.message));
   };
+  const hydrateAndOpenFile = async (project: Project, file: ProjectFile, options?: { openDataTab?: boolean }) => {
+    const seq = ++fileLoadSeqRef.current;
+    setProjectStore((old) => ({ ...old, activeProjectId: project.id, activeFileId: file.id }));
+    setAppliedFilter(null);
+    if (options?.openDataTab !== false) {
+      setActiveTab('data');
+      setProjectManagerOpen(false);
+    }
+
+    const hasLocalDataset = Boolean(
+      file.dataset?.columns?.length && (file.dataset.rows?.length ?? 0) > 0,
+    );
+    const fileLink = String(file.fileLink ?? '').trim();
+
+    // Instant path: already-hydrated local content (imports / prior fetch this session).
+    if (hasLocalDataset && file.dataset) {
+      setSaved({ dataset: ensureDataset(file.dataset), results: [], messages: [] });
+      return;
+    }
+
+    if (!fileLink && !hasLocalDataset) {
+      const message = 'This file has no download link yet. Refresh projects and try again.';
+      setError(message);
+      showErrorPopup(message);
+      return;
+    }
+
+    setFileLoadBusy(true);
+    setError('');
+    try {
+      // Loads via GET /projects files[].fileLink (cache when sha256 matches).
+      const dataset = await loadProjectFileDataset(file);
+      if (seq !== fileLoadSeqRef.current) return;
+      setSaved({ dataset: ensureDataset(dataset), results: [], messages: [] });
+      setProjectStore((old) => ({
+        ...old,
+        projects: old.projects.map((item) => {
+          if (item.id !== project.id) return item;
+          return {
+            ...item,
+            files: item.files.map((entry) => (
+              entry.id === file.id ? { ...entry, dataset } : entry
+            )),
+          };
+        }),
+      }));
+    } catch (loadError) {
+      if (seq !== fileLoadSeqRef.current) return;
+      const message = loadError instanceof Error ? loadError.message : 'Failed to load project file.';
+      setError(message);
+      showErrorPopup(message);
+    } finally {
+      if (seq === fileLoadSeqRef.current) setFileLoadBusy(false);
+    }
+  };
+
   const selectProject = (project: Project) => {
     const file = project.files.find((item) => item.id === projectStore.activeFileId) ?? project.files[0];
     setProjectStore((old) => ({ ...old, activeProjectId: project.id, activeFileId: file?.id ?? null }));
-    if (file) setSaved({ dataset: ensureDataset(file.dataset), results: [], messages: [] });
     setAppliedFilter(null);
+    if (file) void hydrateAndOpenFile(project, file, { openDataTab: true });
   };
   const openProjectFile = (project: Project, file: ProjectFile) => {
-    setProjectStore((old) => ({ ...old, activeProjectId: project.id, activeFileId: file.id }));
-    setSaved({ dataset: ensureDataset(file.dataset), results: [], messages: [] });
-    setAppliedFilter(null);
-    setActiveTab('data');
-    setProjectManagerOpen(false);
+    void hydrateAndOpenFile(project, file, { openDataTab: true });
   };
   const activeImportRecordGroup = pendingImport
     ? resolveRecordGroup(pendingImport.selectedTemplateId, pendingImport.templates, pendingImport.recordGroups)
@@ -1068,6 +1123,11 @@ export function Workspace() {
         </div>
       </header>
       <div className="mx-auto max-w-[1500px] px-4 py-6 md:px-8 md:py-8">
+        {fileLoadBusy && (
+          <div className="mb-4 rounded-[4px] border border-[#cce4f7] bg-[#eef6fc] px-3 py-2 text-[11px] text-[#003966]">
+            Loading project file…
+          </div>
+        )}
         {activeTab === 'lab' ? (
           <WorkspaceHomeSection
             projectStore={projectStore}

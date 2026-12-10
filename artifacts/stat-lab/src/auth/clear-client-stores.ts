@@ -1,5 +1,6 @@
 import { clearHttpError } from '@/lib/http-error-store';
 import { rejectHttpAuth } from '@/lib/http-auth-store';
+import { clearProjectFileCache } from '@/lib/project-file-cache';
 import { clearStatusPopup } from '@/lib/status-popup-store';
 import { httpService } from '@/lib/http-service';
 import { INVITES_STORAGE_KEY } from '@/lib/project-access';
@@ -51,4 +52,5 @@ export function clearClientStores(options: ClearClientStoresOptions = {}) {
   clearHttpError();
   clearStatusPopup();
   rejectHttpAuth(new Error('Signed out'));
+  void clearProjectFileCache();
 }

@@ -34,12 +34,64 @@ if (!basePath) {
   );
 }
 
+/** Same-origin proxy for GET /projects `files[].fileLink` so the browser can load storage URLs without CORS. */
+function fileLinkProxyPlugin() {
+  const handler = async (req: any, res: any, next: () => void) => {
+    try {
+      const host = req.headers.host || 'localhost';
+      const requestUrl = new URL(req.url || '/', `http://${host}`);
+      const link = requestUrl.searchParams.get('url');
+      if (!link) {
+        res.statusCode = 400;
+        res.end('Missing url');
+        return;
+      }
+      const upstream = await fetch(link, {
+        headers: {
+          Accept: '*/*',
+        },
+      });
+      res.statusCode = upstream.status;
+      const contentType = upstream.headers.get('content-type');
+      if (contentType) res.setHeader('Content-Type', contentType);
+      const contentDisposition = upstream.headers.get('content-disposition');
+      if (contentDisposition) res.setHeader('Content-Disposition', contentDisposition);
+      res.setHeader('Cache-Control', 'private, max-age=60');
+      const buffer = Buffer.from(await upstream.arrayBuffer());
+      res.end(buffer);
+    } catch (error) {
+      res.statusCode = 502;
+      res.end(error instanceof Error ? error.message : 'Upstream file fetch failed');
+    }
+  };
+
+  const mount = (middlewares: { use: (path: string, handler: typeof handler) => void }) => {
+    middlewares.use('/__file_proxy', handler);
+    // When the app is served under BASE_PATH, also mount there.
+    const normalizedBase = String(basePath || '').replace(/\/$/, '');
+    if (normalizedBase && normalizedBase !== '/') {
+      middlewares.use(`${normalizedBase}/__file_proxy`, handler);
+    }
+  };
+
+  return {
+    name: 'statlab-file-link-proxy',
+    configureServer(server: { middlewares: { use: Function } }) {
+      mount(server.middlewares as any);
+    },
+    configurePreviewServer(server: { middlewares: { use: Function } }) {
+      mount(server.middlewares as any);
+    },
+  };
+}
+
 export default defineConfig({
   base: basePath,
   plugins: [
     react(),
     tailwindcss({ optimize: false }),
     runtimeErrorOverlay(),
+    fileLinkProxyPlugin(),
     ...(process.env.NODE_ENV !== 'production' &&
     process.env.REPL_ID !== undefined
       ? [

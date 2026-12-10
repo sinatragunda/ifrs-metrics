@@ -47,8 +47,6 @@ export function ConfirmInvitationPage() {
         setStatus('success');
         setMessage('Invitation confirmed. Redirecting to sign up…');
 
-        alert('Invitation confirmed. Redirecting to sign up…'+JSON.stringify(res));
-
         // Full navigation so Clerk remounts SignUp with invitation initialValues
         // (SPA setLocation was bouncing signed-in sessions to /workspace).
         const userAlreadyExist = res?.user_already_exists ?? false;

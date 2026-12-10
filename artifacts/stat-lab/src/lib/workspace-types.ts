@@ -42,6 +42,8 @@ export type ProjectFile = {
     versionId?: string | number;
     kind?: string;
     storagePath?: string;
+    /** Presigned download URL from GET /projects `files[].fileLink`. */
+    fileLink?: string;
     sha256?: string;
     size?: number;
 };

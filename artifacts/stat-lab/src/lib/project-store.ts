@@ -74,6 +74,7 @@ export function parseProjectFile(value: unknown): ProjectFile | null {
     versionId: versionIdRaw == null || versionIdRaw === '' ? undefined : versionIdRaw as string | number,
     kind: readString(record.kind) || undefined,
     storagePath: readString(record.storagePath, record.storage_path) || undefined,
+    fileLink: readString(record.fileLink, record.file_link) || undefined,
     sha256: readString(record.sha256) || undefined,
     size: Number.isFinite(sizeRaw) ? sizeRaw : undefined,
   };
@@ -235,8 +236,7 @@ export function mergeWorkspaceProjects(
     return {
       ...project,
       ifrsStandard: project.ifrsStandard ?? previous?.ifrsStandard,
-      // Prefer API `files` from /projects so the sidebar reflects server listings.
-      files: project.files.length ? project.files : (previous?.files ?? project.files),
+      files: mergeProjectFiles(project.files, previous?.files),
     };
   });
   const keepActive = Boolean(
@@ -252,6 +252,28 @@ export function mergeWorkspaceProjects(
   };
 }
 
+/** Keep hydrated datasets only when API sha256 still matches (content unchanged). */
+function mergeProjectFiles(nextFiles: ProjectFile[], previousFiles?: ProjectFile[]): ProjectFile[] {
+  if (!nextFiles.length) return previousFiles ?? nextFiles;
+  const previousById = new Map((previousFiles ?? []).map((file) => [file.id, file]));
+  return nextFiles.map((file) => {
+    const previous = previousById.get(file.id);
+    if (
+      previous?.dataset
+      && previous.sha256
+      && file.sha256
+      && previous.sha256 === file.sha256
+    ) {
+      return {
+        ...file,
+        dataset: previous.dataset,
+        mappings: previous.mappings ?? file.mappings,
+      };
+    }
+    return file;
+  });
+}
+
 /** Replaces the full project list with every project the user can access (any workspace). */
 export function mergeUserProjects(store: ProjectStore, projects: Project[]): ProjectStore {
   const previousById = new Map(store.projects.map((project) => [project.id, project]));
@@ -260,8 +282,7 @@ export function mergeUserProjects(store: ProjectStore, projects: Project[]): Pro
     return {
       ...project,
       ifrsStandard: project.ifrsStandard ?? previous?.ifrsStandard,
-      // Prefer API `files` from /projects so the sidebar reflects server listings.
-      files: project.files.length ? project.files : (previous?.files ?? project.files),
+      files: mergeProjectFiles(project.files, previous?.files),
     };
   });
   const keepActive = Boolean(
