@@ -9,6 +9,7 @@ import { SessionUserContext, type SessionUser } from '@/auth/session';
 import { signOutAndClearTokens } from '@/auth/sign-out';
 import { httpService } from '@/lib/http-service';
 import { isHttpAuthOpen } from '@/lib/http-auth-store';
+import { pricingPlans } from '@/lib/pricing-plans';
 import { readInvitationMember } from '@/lib/workspace-members';
 
 export function HomeRedirect() {
@@ -89,6 +90,10 @@ export function SignUpPage() {
   const unsafeParams = params.get('unsafe_metadata');
   const unsafeMetadata: SignUpUnsafeMetadata = unsafeParams ? JSON.parse(unsafeParams) : {};
   const fromInvitation = params.get('fromInvitation') === '1';
+  const tryPlanId = params.get('tryPlan')?.trim() || '';
+  const tryPlan = tryPlanId
+    ? pricingPlans.find((plan) => plan.id === tryPlanId) ?? null
+    : null;
   const invitation = readInvitationMember();
   const emailFromQuery = params.get('email')?.trim() || '';
   const emailAddress = invitation?.email || emailFromQuery || undefined;
@@ -122,9 +127,25 @@ export function SignUpPage() {
   }
 
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-[#eef4f6] px-4">
+    <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-4 bg-[#eef4f6] px-4 py-8">
+      {(tryPlanId || tryPlan) && (
+        <div
+          className="w-full max-w-[440px] rounded-xl border border-[#9bbeb7] bg-[#dcece8] px-4 py-3 text-center"
+          role="status"
+        >
+          <p className="text-[10px] font-bold uppercase tracking-[.14em] text-[#095e55]">
+            {tryPlan ? tryPlan.title : 'Selected plan'}
+          </p>
+          <p className="mt-1 text-sm font-semibold text-[#142a3d]">
+            Register first to proceed further
+          </p>
+          <p className="mt-1 text-xs text-[#52687a]">
+            Create your account to continue with this plan.
+          </p>
+        </div>
+      )}
       <SignUp
-        key={emailAddress || 'sign-up'}
+        key={emailAddress || tryPlanId || 'sign-up'}
         routing="path"
         path={`${basePath}/sign-up`}
         signInUrl={`${basePath}/sign-in`}

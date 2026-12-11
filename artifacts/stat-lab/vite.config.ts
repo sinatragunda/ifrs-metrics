@@ -48,7 +48,9 @@ function workspaceModePlugin() {
     }
   };
 
-  const bootstrap = `<script>(function(){try{var m=document.cookie.match(/(?:^|; )${COOKIE}=([^;]*)/);if(m){window.__IFRS_WORKSPACE_MODE__=m[1]==='1'||m[1]==='true';return;}}catch(e){}window.__IFRS_WORKSPACE_MODE__=false;})();</script>`;
+  // Only set the window flag when the cookie was set by X-Workspace-Mode.
+  // Leave it unset otherwise so VITE_WORKSPACE_MODE can enable local testing.
+  const bootstrap = `<script>(function(){try{var m=document.cookie.match(/(?:^|; )${COOKIE}=([^;]*)/);if(!m)return;var v=decodeURIComponent(m[1]);window.__IFRS_WORKSPACE_MODE__=v==='1'||v==='true';}catch(e){}})();</script>`;
 
   const mount = (middlewares: { use: (fn: (req: any, res: any, next: () => void) => void) => void }) => {
     middlewares.use((req, res, next) => {

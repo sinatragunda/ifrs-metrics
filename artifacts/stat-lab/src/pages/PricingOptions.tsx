@@ -2,17 +2,14 @@ import { useState } from "react";
 import { useLocation } from "wouter";
 import { useMarketplaceCart } from "@/marketplace";
 import { LAB_RETURN_PATH, setCheckoutReturnPath } from "@/marketplace/storage";
-
-type BillingCadence = "fortnight" | "monthly";
-
-const currencyFormatter = new Intl.NumberFormat("en-US", {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
-function formatAmount(amount: number): string {
-  return currencyFormatter.format(amount);
-}
+import {
+  formatPricingAmount,
+  planPriceForCadence,
+  pricingPlans,
+  type BillingCadence,
+  type PricingCheckoutKey,
+  type PricingPlan,
+} from "@/lib/pricing-plans";
 
 function CheckIcon() {
   return (
@@ -29,10 +26,6 @@ function Arrow() {
     </svg>
   );
 }
-
-const enterpriseInquiryHref = `mailto:sales@ifrsmetrics.com?subject=${encodeURIComponent("Enterprise coverage inquiry")}&body=${encodeURIComponent(
-  "Hello IFRS Metrics team,\n\nI would like to discuss Enterprise coverage.\n\nContact name:\nOrganization:\nWork email:\nStandards or reports needed (IFRS 16, IFRS 9, IFRS 17):\nWhat problem or reporting workflow do you need help with?\nApproximate number of users:\nDesired timeline:\n\nThank you.",
-)}`;
 
 function CadenceBlock({
   value,
@@ -69,16 +62,26 @@ function CadenceBlock({
   );
 }
 
+function emptyCheckoutSelection(): Record<PricingCheckoutKey, BillingCadence | null> {
+  return { plan: null, lightSupport: null, dedicatedSupport: null };
+}
+
+function defaultCadence(plan: PricingPlan): BillingCadence {
+  if (plan.prices?.fortnight != null) return "fortnight";
+  if (plan.prices?.monthly != null) return "monthly";
+  return "monthly";
+}
+
 export function PricingOptions() {
   const [, setLocation] = useLocation();
   const { upsertLabSelection } = useMarketplaceCart();
-  const [subscriptionCadence, setSubscriptionCadence] = useState<BillingCadence>("fortnight");
-  const [lightSupportCadence, setLightSupportCadence] = useState<BillingCadence>("monthly");
-  const [dedicatedSupportCadence, setDedicatedSupportCadence] = useState<BillingCadence>("monthly");
-
-  const subscriptionPrice = subscriptionCadence === "fortnight" ? 3.99 : 6.99;
-  const lightPrice = lightSupportCadence === "fortnight" ? 80 : 120;
-  const dedicatedPrice = dedicatedSupportCadence === "fortnight" ? 180 : 300;
+  const [cadences, setCadences] = useState<Record<string, BillingCadence>>(() =>
+    Object.fromEntries(
+      pricingPlans
+        .filter((plan) => plan.prices)
+        .map((plan) => [plan.id, defaultCadence(plan)]),
+    ),
+  );
 
   const goCheckout = (selection: {
     plan: BillingCadence | null;
@@ -88,6 +91,14 @@ export function PricingOptions() {
     upsertLabSelection(selection);
     setCheckoutReturnPath(LAB_RETURN_PATH);
     setLocation("/checkout");
+  };
+
+  const choosePlan = (plan: PricingPlan) => {
+    if (!plan.checkoutKey) return;
+    const cadence = cadences[plan.id] ?? defaultCadence(plan);
+    const selection = emptyCheckoutSelection();
+    selection[plan.checkoutKey] = cadence;
+    goCheckout(selection);
   };
 
   return (
@@ -104,171 +115,71 @@ export function PricingOptions() {
         </div>
 
         <div className="pricing-grid">
-          <article className="pricing-card is-featured">
-            <div className="pricing-card-top">
-              <h3 className="pricing-card-title">All reports</h3>
-              <span className="pricing-badge">Most popular</span>
-            </div>
-            <p className="pricing-card-copy">
-              Full access to the planned IFRS 16, IFRS 9, and IFRS 17 report workflows in one subscription.
-            </p>
-            <div className="pricing-callout">
-              <span className="pricing-callout-icon" aria-hidden="true">◆</span>
-              <p>Includes all three standards in one plan — no per-report add-ons.</p>
-            </div>
-            <CadenceBlock
-              value={subscriptionCadence}
-              onChange={setSubscriptionCadence}
-              label="Subscription billing cycle"
-            />
-            <div className="pricing-cost">
-              <div>
-                <p className="pricing-cost-label">Cost</p>
-                <p className="pricing-cost-hint">
-                  Per {subscriptionCadence === "fortnight" ? "fortnight" : "month"}
-                </p>
-              </div>
-              <p className="pricing-cost-value">${formatAmount(subscriptionPrice)}</p>
-            </div>
-            <button
-              className="button pricing-card-cta"
-              type="button"
-              onClick={() =>
-                goCheckout({ plan: subscriptionCadence, lightSupport: null, dedicatedSupport: null })
-              }
-            >
-              Choose plan <Arrow />
-            </button>
-            <div className="pricing-includes">
-              <p className="pricing-includes-title">What&apos;s included</p>
-              <ul>
-                <li><CheckIcon /> IFRS 16 · Leases</li>
-                <li><CheckIcon /> IFRS 9 · Financial instruments</li>
-                <li><CheckIcon /> IFRS 17 · Insurance contracts</li>
-                <li><CheckIcon /> Workspace Lab access</li>
-              </ul>
-            </div>
-          </article>
+          {pricingPlans.map((plan) => {
+            const cadence = cadences[plan.id] ?? defaultCadence(plan);
+            const price = planPriceForCadence(plan, cadence);
+            const isCustom = price == null;
 
-          <article className="pricing-card">
-            <div className="pricing-card-top">
-              <h3 className="pricing-card-title">Light support</h3>
-            </div>
-            <p className="pricing-card-copy">
-              Task-based help when you need a hand with a specific report or review question.
-            </p>
-            <div className="pricing-callout">
-              <span className="pricing-callout-icon" aria-hidden="true">◇</span>
-              <p>Best for occasional guidance on scoped requests — tax excluded.</p>
-            </div>
-            <CadenceBlock
-              value={lightSupportCadence}
-              onChange={setLightSupportCadence}
-              label="Light support billing cycle"
-            />
-            <div className="pricing-cost">
-              <div>
-                <p className="pricing-cost-label">Cost</p>
-                <p className="pricing-cost-hint">
-                  Per {lightSupportCadence === "fortnight" ? "fortnight" : "month"} · tax excluded
-                </p>
-              </div>
-              <p className="pricing-cost-value">${formatAmount(lightPrice)}</p>
-            </div>
-            <button
-              className="button pricing-card-cta"
-              type="button"
-              onClick={() =>
-                goCheckout({ plan: null, lightSupport: lightSupportCadence, dedicatedSupport: null })
-              }
-            >
-              Choose plan <Arrow />
-            </button>
-            <div className="pricing-includes">
-              <p className="pricing-includes-title">What&apos;s included</p>
-              <ul>
-                <li><CheckIcon /> Help with specific requested tasks</li>
-                <li><CheckIcon /> Async guidance on report questions</li>
-                <li><CheckIcon /> Response within business hours</li>
-              </ul>
-            </div>
-          </article>
-
-          <article className="pricing-card">
-            <div className="pricing-card-top">
-              <h3 className="pricing-card-title">Dedicated support</h3>
-            </div>
-            <p className="pricing-card-copy">
-              Ongoing technical assistance for teams that need a steady partner through reporting cycles.
-            </p>
-            <div className="pricing-callout">
-              <span className="pricing-callout-icon" aria-hidden="true">▣</span>
-              <p>Dedicated technical assistance for deeper workflows — tax excluded.</p>
-            </div>
-            <CadenceBlock
-              value={dedicatedSupportCadence}
-              onChange={setDedicatedSupportCadence}
-              label="Dedicated support billing cycle"
-            />
-            <div className="pricing-cost">
-              <div>
-                <p className="pricing-cost-label">Cost</p>
-                <p className="pricing-cost-hint">
-                  Per {dedicatedSupportCadence === "fortnight" ? "fortnight" : "month"} · tax excluded
-                </p>
-              </div>
-              <p className="pricing-cost-value">${formatAmount(dedicatedPrice)}</p>
-            </div>
-            <button
-              className="button pricing-card-cta"
-              type="button"
-              onClick={() =>
-                goCheckout({ plan: null, lightSupport: null, dedicatedSupport: dedicatedSupportCadence })
-              }
-            >
-              Choose plan <Arrow />
-            </button>
-            <div className="pricing-includes">
-              <p className="pricing-includes-title">Everything in Light, and:</p>
-              <ul>
-                <li><CheckIcon /> Dedicated technical assistance</li>
-                <li><CheckIcon /> Priority response</li>
-                <li><CheckIcon /> Support through reporting cycles</li>
-              </ul>
-            </div>
-          </article>
-
-          <article className="pricing-card">
-            <div className="pricing-card-top">
-              <h3 className="pricing-card-title">Enterprise</h3>
-            </div>
-            <p className="pricing-card-copy">
-              Tailored reporting coverage, onboarding, and support for larger organizations.
-            </p>
-            <div className="pricing-callout">
-              <span className="pricing-callout-icon" aria-hidden="true">⌂</span>
-              <p>Custom coverage for multi-team reporting, onboarding, and support needs.</p>
-            </div>
-            <div className="pricing-cost">
-              <div>
-                <p className="pricing-cost-label">Cost</p>
-                <p className="pricing-cost-hint">Requires sales</p>
-              </div>
-              <p className="pricing-cost-value pricing-cost-value-text">Custom</p>
-            </div>
-            <a className="button pricing-card-cta" href={enterpriseInquiryHref}>
-              Contact sales <Arrow />
-            </a>
-            <div className="pricing-includes">
-              <p className="pricing-includes-title">Everything in Dedicated, and:</p>
-              <ul>
-                <li><CheckIcon /> Tailored reporting scope</li>
-                <li><CheckIcon /> Guided onboarding</li>
-                <li><CheckIcon /> Named support contact</li>
-                <li><CheckIcon /> Custom commercial terms</li>
-              </ul>
-            </div>
-          </article>
+            return (
+              <article
+                key={plan.id}
+                className={`pricing-card${plan.featured ? " is-featured" : ""}`}
+              >
+                <div className="pricing-card-top">
+                  <h3 className="pricing-card-title">{plan.title}</h3>
+                  {plan.badge ? <span className="pricing-badge">{plan.badge}</span> : null}
+                </div>
+                <p className="pricing-card-copy">{plan.copy}</p>
+                <div className="pricing-callout">
+                  <span className="pricing-callout-icon" aria-hidden="true">{plan.calloutIcon}</span>
+                  <p>{plan.callout}</p>
+                </div>
+                {!isCustom && (
+                  <CadenceBlock
+                    value={cadence}
+                    onChange={(next) => setCadences((old) => ({ ...old, [plan.id]: next }))}
+                    label={`${plan.title} billing cycle`}
+                  />
+                )}
+                <div className="pricing-cost">
+                  <div>
+                    <p className="pricing-cost-label">Cost</p>
+                    <p className="pricing-cost-hint">
+                      {isCustom
+                        ? "Requires sales"
+                        : `Per ${cadence === "fortnight" ? "fortnight" : "month"}${plan.taxExcluded ? " · tax excluded" : ""}`}
+                    </p>
+                  </div>
+                  {isCustom ? (
+                    <p className="pricing-cost-value pricing-cost-value-text">Custom</p>
+                  ) : (
+                    <p className="pricing-cost-value">${formatPricingAmount(price)}</p>
+                  )}
+                </div>
+                {plan.ctaHref ? (
+                  <a className="button pricing-card-cta" href={plan.ctaHref}>
+                    {plan.ctaLabel} <Arrow />
+                  </a>
+                ) : (
+                  <button
+                    className="button pricing-card-cta"
+                    type="button"
+                    onClick={() => choosePlan(plan)}
+                  >
+                    {plan.ctaLabel} <Arrow />
+                  </button>
+                )}
+                <div className="pricing-includes">
+                  <p className="pricing-includes-title">{plan.includesTitle}</p>
+                  <ul>
+                    {plan.includes.map((item) => (
+                      <li key={item}><CheckIcon /> {item}</li>
+                    ))}
+                  </ul>
+                </div>
+              </article>
+            );
+          })}
         </div>
 
         <p className="pricing-note">

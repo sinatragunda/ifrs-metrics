@@ -1,141 +1,110 @@
 import { useEffect } from 'react';
 import { Link, Redirect } from 'wouter';
-import { ArrowRight, FolderOpen, Layers3, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { useSessionUser } from '@/auth/session';
 import { basePath } from '@/auth/clerk-config';
+import {
+  formatPricingAmount,
+  getPlanStartingPrice,
+  pricingPlans,
+} from '@/lib/pricing-plans';
 import { isWorkspaceMode } from '@/lib/workspace-mode';
 import '@/assets/styles/workspace-welcome/WorkspaceWelcome.css';
 
-const favicon = `${import.meta.env.BASE_URL}favicon.ico`;
+const asset = (name: string) => `${import.meta.env.BASE_URL}${name}`;
+const pricingSectionHref = `${basePath}/ifrs#pricing`;
 
 export function WorkspaceWelcomePage() {
   const user = useSessionUser();
+  const starter = pricingPlans[0];
+  const starterPrice = starter ? getPlanStartingPrice(starter) : null;
 
   useEffect(() => {
     document.title = 'Welcome · IFRS Metrics Workspace';
   }, []);
 
-  // Welcome page is only part of the X-Workspace-Mode=true experience.
   if (!isWorkspaceMode()) return <Redirect to="/workspace" />;
   if (user) return <Redirect to="/workspace" />;
 
   return (
     <div className="ww-page">
-      <div className="ww-status">Your team workspace for IFRS projects, data, and shared review</div>
-
-      <header className="ww-frame ww-header">
-        <Link href="/ifrs" className="ww-brand">
-          <img src={favicon} alt="" width={28} height={28} />
-          IFRS <em>Metrics</em>
-        </Link>
-        <div className="ww-header-actions">
-          <Link href="/sign-in" className="ww-link">Sign in</Link>
-          <Link href="/sign-up" className="ww-btn ww-btn-primary">
-            Get started <ArrowRight size={13} />
+      <header className="ww-top">
+        <div className="ww-frame ww-header">
+          <Link href="/ifrs" className="ww-brand" aria-label="IFRS Metrics home">
+            <img src={asset('favicon.ico')} alt="" width={28} height={28} />
+            <span>IFRS <em>Metrics</em></span>
           </Link>
+          <div className="ww-header-actions">
+            <Link href="/sign-in" className="ww-link">Sign in</Link>
+            <Link href="/sign-up" className="ww-btn ww-btn-primary">
+              Get started <ArrowRight size={13} />
+            </Link>
+          </div>
         </div>
       </header>
 
-      <main className="ww-frame">
-        <section className="ww-hero">
-          <div>
-            <p className="ww-eyebrow">IFRS Metrics Workspace</p>
-            <h1>
-              One place for your team to <span>work together</span>
+      <section className="ww-hero-bleed" aria-labelledby="ww-title">
+        <div className="ww-hero-media" aria-hidden="true">
+          <img
+            className="ww-hero-photo"
+            src={asset('workspace-welcome-hero.jpg')}
+            alt=""
+            width={1600}
+            height={900}
+          />
+          <div className="ww-hero-shade" />
+          <p className="ww-hero-caption">
+            <span>Insurance</span>
+            <span className="ww-hero-caption-sep">·</span>
+            <span>Financial services</span>
+          </p>
+        </div>
+
+        <div className="ww-frame ww-hero-stage">
+          <div className="ww-hero-copy">
+            <p className="ww-kicker ww-rise">Workspace for IFRS teams</p>
+            <h1 id="ww-title" className="ww-rise ww-rise-2">
+              IFRS <em>Metrics</em>
             </h1>
-            <p className="ww-lead">
-              Create a workspace, invite collaborators, import project files, and keep IFRS analysis
-              next to the data that produced it — built for finance teams that need clarity, not clutter.
+            <p className="ww-lead ww-rise ww-rise-3">
+              Your team’s shared home for projects, files, and review — start free in minutes.
             </p>
-            <div className="ww-cta-row">
-              <Link href="/sign-up" className="ww-btn ww-btn-primary">
-                Get started <ArrowRight size={13} />
+            <div className="ww-cta-row ww-rise ww-rise-4">
+              <Link href="/sign-up" className="ww-btn ww-btn-primary ww-btn-lg">
+                Get started <ArrowRight size={15} />
               </Link>
-              <Link href="/sign-in" className="ww-btn ww-btn-secondary">
-                Sign in to your workspace
+              <Link href="/sign-in" className="ww-btn ww-btn-ghost">
+                Sign in
               </Link>
-            </div>
-            <div className="ww-trust">
-              <span><strong>Free to start</strong> · create an account in minutes</span>
-              <span>Already invited? <Link href="/sign-in" className="ww-link" style={{ padding: 0 }}>Sign in</Link></span>
             </div>
           </div>
 
-          <aside className="ww-panel" aria-label="Workspace preview">
-            <div className="ww-panel-card">
-              <p className="ww-panel-kicker">What you get</p>
-              <h2 className="ww-panel-title">A workspace that stays with your team</h2>
-              <ul className="ww-panel-list">
-                <li>
-                  <span className="icon"><Layers3 size={15} /></span>
-                  <div>
-                    <strong>Shared workspaces</strong>
-                    <span>Keep projects, files, and review in one secure browser workspace.</span>
-                  </div>
-                </li>
-                <li>
-                  <span className="icon"><FolderOpen size={15} /></span>
-                  <div>
-                    <strong>Project files ready for analysis</strong>
-                    <span>Import CSV, TSV, or Excel and map fields to your IFRS templates.</span>
-                  </div>
-                </li>
-                <li>
-                  <span className="icon"><Users size={15} /></span>
-                  <div>
-                    <strong>Invite collaborators</strong>
-                    <span>Bring editors and viewers into the same projects without emailing files around.</span>
-                  </div>
-                </li>
-                <li>
-                  <span className="icon"><ShieldCheck size={15} /></span>
-                  <div>
-                    <strong>Access you control</strong>
-                    <span>Role-aware permissions so the right people can upload, update, or only view.</span>
-                  </div>
-                </li>
+          {starter && starterPrice != null && (
+            <aside className="ww-offer ww-rise ww-rise-3" aria-label={`${starter.title} starting price`}>
+              <p className="ww-offer-eyebrow">Begin with {starter.title}</p>
+              <p className="ww-offer-price">
+                <span className="ww-offer-from">Starting at</span>
+                <span className="ww-offer-amount">${formatPricingAmount(starterPrice)}</span>
+              </p>
+              <p className="ww-offer-copy">{starter.callout}</p>
+              <ul className="ww-offer-list">
+                {starter.includes.slice(0, 3).map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
               </ul>
-            </div>
-          </aside>
-        </section>
-
-        <section className="ww-features">
-          <div className="ww-features-head">
-            <p className="ww-eyebrow">Why teams choose it</p>
-            <h2>Welcome your team. Start in one click.</h2>
-            <p>
-              Inspired by modern collaboration hubs — with an IFRS-first workflow for projects,
-              evidence, and shared ownership.
-            </p>
-          </div>
-          <div className="ww-grid">
-            <article className="ww-feature">
-              <div className="badge"><Sparkles size={11} /> Collaborate</div>
-              <h3>Onboard in minutes</h3>
-              <p>Create an account, open your workspace, and invite the people who need access today.</p>
-            </article>
-            <article className="ww-feature">
-              <div className="badge"><FolderOpen size={11} /> Organize</div>
-              <h3>Projects stay tidy</h3>
-              <p>Group files by IFRS standard and keep imports, mappings, and results next to each other.</p>
-            </article>
-            <article className="ww-feature">
-              <div className="badge"><ShieldCheck size={11} /> Trust</div>
-              <h3>Built for careful work</h3>
-              <p>Clear access scopes and a browser session that keeps your data visible to you and your team.</p>
-            </article>
-          </div>
-        </section>
-
-        <footer className="ww-footer">
-          <span>IFRS Metrics Workspace · {basePath || '/'}</span>
-          <span>
-            <Link href="/sign-up" className="ww-link" style={{ padding: 0 }}>Get started</Link>
-            {' · '}
-            <Link href="/sign-in" className="ww-link" style={{ padding: 0 }}>Sign in</Link>
-          </span>
-        </footer>
-      </main>
+              <Link
+                href={`/sign-up?tryPlan=${encodeURIComponent(starter.id)}`}
+                className="ww-offer-cta"
+              >
+                Try this plan <ArrowRight size={14} />
+              </Link>
+              <a href={pricingSectionHref} className="ww-offer-more">
+                Compare all plans
+              </a>
+            </aside>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

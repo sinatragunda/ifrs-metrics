@@ -30,17 +30,19 @@ export function persistWorkspaceMode(enabled: boolean) {
 }
 
 /**
- * Workspace welcome mode is on when the edge/gateway sent `X-Workspace-Mode: true`
- * (injected into the document / cookie). Explicit false turns it off. Missing → off.
+ * Workspace welcome mode is on when:
+ * - edge/gateway sent `X-Workspace-Mode: true` (cookie / window flag), or
+ * - local `VITE_WORKSPACE_MODE=true` (used when no cookie was set).
+ * Explicit cookie false turns it off even if the env var is true.
  */
 export function isWorkspaceMode(): boolean {
-  if (typeof window !== 'undefined' && typeof window.__IFRS_WORKSPACE_MODE__ === 'boolean') {
-    return window.__IFRS_WORKSPACE_MODE__;
-  }
-
   const cookie = readCookie(COOKIE_NAME);
   if (cookie === '1' || cookie === 'true') return true;
   if (cookie === '0' || cookie === 'false') return false;
+
+  if (typeof window !== 'undefined' && typeof window.__IFRS_WORKSPACE_MODE__ === 'boolean') {
+    return window.__IFRS_WORKSPACE_MODE__;
+  }
 
   const fromEnv = String(import.meta.env.VITE_WORKSPACE_MODE ?? '').trim().toLowerCase();
   return fromEnv === '1' || fromEnv === 'true';

@@ -160,6 +160,15 @@ export function IfrsMetrics() {
     document.querySelector('meta[name="description"]')?.setAttribute("content", "IFRS Metrics is in development. Explore the planned IFRS 16, IFRS 9, and IFRS 17 workflows and an illustrative lease schedule.");
   }, []);
 
+  useEffect(() => {
+    if (window.location.hash !== "#pricing") return;
+    const scrollToPricing = () => {
+      document.getElementById("pricing")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    const timer = window.setTimeout(scrollToPricing, 50);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   return (
     <main className="ifrs-page">
       <div className="statusline">IFRS Metrics is in development. The standards and workflow shown below are not yet available.</div>
