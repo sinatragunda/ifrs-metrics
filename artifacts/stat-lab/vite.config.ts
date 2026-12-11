@@ -34,6 +34,43 @@ if (!basePath) {
   );
 }
 
+/** Reads `X-Workspace-Mode` and persists it as a cookie so the SPA can gate /workspace. */
+function workspaceModePlugin() {
+  const COOKIE = 'ifrs_workspace_mode';
+  const applyHeader = (req: { headers?: Record<string, unknown> }, res: { setHeader: (k: string, v: string) => void }) => {
+    const raw = req.headers?.['x-workspace-mode'];
+    const value = Array.isArray(raw) ? String(raw[0] ?? '') : String(raw ?? '');
+    const normalized = value.trim().toLowerCase();
+    if (normalized === 'true' || normalized === '1') {
+      res.setHeader('Set-Cookie', `${COOKIE}=1; Path=/; SameSite=Lax`);
+    } else if (normalized === 'false' || normalized === '0') {
+      res.setHeader('Set-Cookie', `${COOKIE}=0; Path=/; Max-Age=0; SameSite=Lax`);
+    }
+  };
+
+  const bootstrap = `<script>(function(){try{var m=document.cookie.match(/(?:^|; )${COOKIE}=([^;]*)/);if(m){window.__IFRS_WORKSPACE_MODE__=m[1]==='1'||m[1]==='true';return;}}catch(e){}window.__IFRS_WORKSPACE_MODE__=false;})();</script>`;
+
+  const mount = (middlewares: { use: (fn: (req: any, res: any, next: () => void) => void) => void }) => {
+    middlewares.use((req, res, next) => {
+      applyHeader(req, res);
+      next();
+    });
+  };
+
+  return {
+    name: 'statlab-workspace-mode',
+    configureServer(server: { middlewares: { use: Function } }) {
+      mount(server.middlewares as any);
+    },
+    configurePreviewServer(server: { middlewares: { use: Function } }) {
+      mount(server.middlewares as any);
+    },
+    transformIndexHtml(html: string) {
+      return html.replace(/<head>/i, `<head>${bootstrap}`);
+    },
+  };
+}
+
 /** Same-origin proxy for GET /projects `files[].fileLink` so the browser can load storage URLs without CORS. */
 function fileLinkProxyPlugin() {
   const handler = async (req: any, res: any, next: () => void) => {
@@ -91,6 +128,7 @@ export default defineConfig({
     react(),
     tailwindcss({ optimize: false }),
     runtimeErrorOverlay(),
+    workspaceModePlugin(),
     fileLinkProxyPlugin(),
     ...(process.env.NODE_ENV !== 'production' &&
     process.env.REPL_ID !== undefined

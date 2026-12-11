@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, ArrowDownToLine, ArrowRight, BarChart3, Check, ChevronDown, ChevronRight, CircleHelp, Database, FileSpreadsheet, Filter, FlaskConical, Folder, FolderOpen, FolderPlus, Layers3, MessageSquareText, PanelLeftClose, PanelLeftOpen, Search, Sparkles, Table2, Trash2, Upload, X } from 'lucide-react';
-import { Link } from 'wouter';
+import { Link, Redirect } from 'wouter';
 import * as XLSX from 'xlsx';
 import { useSessionUser } from '@/auth/session';
 import { DatasetPreviewCard } from '@/components/project/DatasetPreviewCard';
@@ -9,6 +9,7 @@ import { catalog, columnLetter, emptyDataset, ensureDataset, fmt, mean, numericF
 import { visibleProjectsInWorkspace, visibleWorkspaces } from '@/lib/project-access';
 import { httpService } from '@/lib/http-service';
 import { loadProjectFileDataset } from '@/lib/project-file-cache';
+import { isWorkspaceMode } from '@/lib/workspace-mode';
 import {
   fetchWorkspaceProjects,
   fetchUserProjects,
@@ -224,6 +225,13 @@ function formattingTemplateUrl(project?: Project | null) {
 
 export function WorkspaceAppRoute() {
   const user = useSessionUser();
+
+  // X-Workspace-Mode: true → unauthenticated /workspace opens the welcome get-started page.
+  // X-Workspace-Mode: false / unset → keep the existing demo / signed-in workspace path.
+  if (isWorkspaceMode() && !user) {
+    return <Redirect to="/workspace/welcome" />;
+  }
+
   if (user) return <Workspace/>;
   return (
     <div>

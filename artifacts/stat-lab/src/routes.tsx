@@ -15,6 +15,7 @@ import { ConfirmInvitationPage } from '@/pages/ConfirmInvitation';
 import { PaymentsForwardPage } from '@/pages/PaymentsForwardPage';
 import { SoftwareVersionsPage } from '@/pages/SoftwareVersions';
 import { WorkspaceAppRoute } from '@/pages/Workspace';
+import { WorkspaceWelcomePage } from '@/pages/WorkspaceWelcome';
 import  {SignUpComplete} from  '@/pages/SignupComplete';
 
 export function LocalRoutes() {
@@ -25,6 +26,7 @@ export function LocalRoutes() {
         <Route path="/ifrs" component={IfrsMetrics}/>
         <Route path="/loans-deposits/marketplace" component={MarketplacePage}/>
         <Route path="/loans-deposits" component={LoansDepositsLanding}/>
+        <Route path="/workspace/welcome" component={WorkspaceWelcomePage}/>
         <Route path="/workspace/*?" component={WorkspaceAppRoute}/>
         <Route path="/confirm_invitation" component={ConfirmInvitationPage}/>
         <Route path="/payments" component={PaymentsForwardPage}/>
@@ -81,6 +83,7 @@ export function ClerkRoutes() {
         <Route path="/ifrs" component={IfrsMetrics}/>
         <Route path="/loans-deposits/marketplace" component={MarketplacePage}/>
         <Route path="/loans-deposits" component={LoansDepositsLanding}/>
+        <Route path="/workspace/welcome" component={WorkspaceWelcomePage}/>
         <Route path="/workspace/*?" component={WorkspaceAppRoute}/>
         <Route path="/confirm_invitation" component={ConfirmInvitationPage}/>
         <Route path="/payments" component={PaymentsForwardPage}/>
