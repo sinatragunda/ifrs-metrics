@@ -5,7 +5,7 @@ import * as XLSX from 'xlsx';
 import { useSessionUser } from '@/auth/session';
 import { DatasetPreviewCard } from '@/components/project/DatasetPreviewCard';
 import { UserAccountMenu } from '@/components/UserAccountMenu';
-import { catalog, columnLetter, demo, ensureDataset, fmt, mean, numericFields, nums, toDataset, toDatasetFromMatrix, twoSidedTPValue, variance } from '@/lib/dataset';
+import { catalog, columnLetter, emptyDataset, ensureDataset, fmt, mean, numericFields, nums, toDataset, toDatasetFromMatrix, twoSidedTPValue, variance } from '@/lib/dataset';
 import { visibleProjectsInWorkspace, visibleWorkspaces } from '@/lib/project-access';
 import { httpService } from '@/lib/http-service';
 import { loadProjectFileDataset } from '@/lib/project-file-cache';
@@ -243,18 +243,23 @@ export function Workspace() {
   }, []);
 
   const [saved, setSaved] = useState<Saved>(() => {
+    const store = readProjectStore();
+    const project = store.projects.find((item) => item.id === store.activeProjectId);
+    if (!project?.files?.length) {
+      return { dataset: emptyDataset, results: [], messages: [] };
+    }
     try {
       const value = localStorage.getItem('statlab-workspace-v1');
       if (value) {
         const parsed = JSON.parse(value) as Partial<Saved>;
         return {
-          dataset: ensureDataset(parsed.dataset),
+          dataset: ensureDataset(parsed.dataset, emptyDataset),
           results: Array.isArray(parsed.results) ? parsed.results : [],
           messages: Array.isArray(parsed.messages) ? parsed.messages : [],
         };
       }
-    } catch { /* recover with demo */ }
-    return { dataset: demo, results: [], messages: [] };
+    } catch { /* recover empty */ }
+    return { dataset: emptyDataset, results: [], messages: [] };
   });
   const dataset = ensureDataset(saved.dataset);
   const results = Array.isArray(saved.results) ? saved.results : [];
@@ -414,8 +419,13 @@ export function Workspace() {
   useEffect(() => {
     const selectedProject = projectStore.projects.find((project) => project.id === projectStore.activeProjectId);
     const selectedFile = selectedProject?.files.find((file) => file.id === projectStore.activeFileId) ?? selectedProject?.files[0];
-    if (!selectedFile) return;
-    setSaved({ dataset: ensureDataset(selectedFile.dataset), results: [], messages: [] });
+    if (!selectedFile) {
+      setSaved({ dataset: emptyDataset, results: [], messages: [] });
+      return;
+    }
+    if (selectedFile.dataset?.columns?.length) {
+      setSaved({ dataset: ensureDataset(selectedFile.dataset, emptyDataset), results: [], messages: [] });
+    }
     if (projectStore.activeFileId !== selectedFile.id) setProjectStore((old) => ({ ...old, activeFileId: selectedFile.id }));
   }, []);
 
@@ -754,7 +764,13 @@ export function Workspace() {
     const file = project.files.find((item) => item.id === projectStore.activeFileId) ?? project.files[0];
     setProjectStore((old) => ({ ...old, activeProjectId: project.id, activeFileId: file?.id ?? null }));
     setAppliedFilter(null);
-    if (file) void hydrateAndOpenFile(project, file, { openDataTab: true });
+    if (file) {
+      void hydrateAndOpenFile(project, file, { openDataTab: true });
+      return;
+    }
+    setSaved({ dataset: emptyDataset, results: [], messages: [] });
+    setActiveTab('data');
+    setProjectManagerOpen(false);
   };
   const openProjectFile = (project: Project, file: ProjectFile) => {
     void hydrateAndOpenFile(project, file, { openDataTab: true });
@@ -913,13 +929,19 @@ export function Workspace() {
     const body = [dataset.columns.map((c) => escaped(c.name)).join(','), ...(dataset.rows ?? []).map((r) => dataset.columns.map((c) => escaped(r[c.name])).join(','))].join('\r\n');
     const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([body], { type:'text/csv;charset=utf-8' })); link.download = `${dataset.name.replace(/[^a-z0-9-_]+/gi, '-')}.csv`; link.click(); URL.revokeObjectURL(link.href);
   };
-  const reset = () => { setSaved({ dataset:demo, results:[], messages:[] }); setAppliedFilter(null); setError(''); setActiveTab('data'); };
+  const clearDatasetView = () => {
+    setSaved({ dataset: emptyDataset, results: [], messages: [] });
+    setAppliedFilter(null);
+    setError('');
+  };
   const accessibleWorkspaces = visibleWorkspaces(projectStore.workspaces, user);
   const activeWorkspaceId = accessibleWorkspaces.some((workspace) => workspace.workspaceId === projectStore.activeWorkspaceId)
     ? projectStore.activeWorkspaceId
     : (accessibleWorkspaces[0]?.workspaceId ?? DEFAULT_WORKSPACE_ID);
   const workspaceProjects = visibleProjectsInWorkspace(projectStore.projects, activeWorkspaceId, user);
   const activeProject = workspaceProjects.find((project) => project.id === projectStore.activeProjectId);
+  const hasProjectFiles = Boolean(activeProject?.files?.length);
+  const showNoFilesState = !hasProjectFiles;
 
   useEffect(() => {
     setProjectStore((old) => {
@@ -936,6 +958,17 @@ export function Workspace() {
       };
     });
   }, [user, projectStore.workspaces]);
+
+  useEffect(() => {
+    if (hasProjectFiles) return;
+    setSaved((old) => {
+      if (!old.dataset.columns.length && !old.dataset.rows.length && !old.results.length && !old.messages.length) {
+        return old;
+      }
+      return { dataset: emptyDataset, results: [], messages: [] };
+    });
+    setAppliedFilter(null);
+  }, [activeProject?.id, hasProjectFiles]);
 
   const toggleProjectExpanded = (projectId: string) => {
     setExpandedProjects((current) =>
@@ -1077,13 +1110,15 @@ export function Workspace() {
       )}
 
       
-      <button title="Data & explore" aria-label="Data and explore" data-testid="nav-data" onClick={() => setActiveTab('data')} className={`mt-0.5 flex items-center rounded-[4px] py-2 text-[12px] transition ${sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'} ${activeTab === 'data' ? 'bg-[#cce4f7] font-semibold text-[#003966]' : 'text-[#323130] hover:bg-[#edebe9]'}`}><Table2 size={15} className={activeTab === 'data' ? 'text-[#0078d4]' : 'text-[#605e5c]'}/>{!sidebarCollapsed && 'Data & explore'}</button>
+      <button title="Data & explore" aria-label="Data and explore" data-testid="nav-data" onClick={() => {
+        if (!hasProjectFiles) clearDatasetView();
+        setActiveTab('data');
+      }} className={`mt-0.5 flex items-center rounded-[4px] py-2 text-[12px] transition ${sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'} ${activeTab === 'data' ? 'bg-[#cce4f7] font-semibold text-[#003966]' : 'text-[#323130] hover:bg-[#edebe9]'}`}><Table2 size={15} className={activeTab === 'data' ? 'text-[#0078d4]' : 'text-[#605e5c]'}/>{!sidebarCollapsed && 'Data & explore'}</button>
       <button title="Results" aria-label={`Results, ${results.length}`} data-testid="nav-results" onClick={() => setActiveTab('results')} className={`mt-0.5 flex items-center rounded-[4px] py-2 text-[12px] transition ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-2.5'} ${activeTab === 'results' ? 'bg-[#cce4f7] font-semibold text-[#003966]' : 'text-[#323130] hover:bg-[#edebe9]'}`}><span className={`flex items-center ${sidebarCollapsed ? '' : 'gap-2.5'}`}><BarChart3 size={15} className={activeTab === 'results' ? 'text-[#0078d4]' : 'text-[#605e5c]'}/>{!sidebarCollapsed && 'Results'}</span>{!sidebarCollapsed && <span className="mono text-[10px] text-[#605e5c]">{results.length}</span>}</button>
 
       {!sidebarCollapsed && <div className="mx-1 mt-6 border-t border-[#d8dde4] pt-4">
         <div className="mb-2 px-1 text-[10px] font-semibold uppercase tracking-[.08em] text-[#605e5c]">Open item</div>
-        <div className="flex items-start gap-2 rounded-[4px] border border-[#d8dde4] bg-white p-2.5"><Database size={14} className="mt-0.5 shrink-0 text-[#0078d4]"/><div className="min-w-0"><div className="truncate text-[11px] font-semibold text-[#1f2328]">{dataset?.name}</div><div className="mt-0.5 text-[10px] text-[#605e5c]">{dataset?.rows.length} rows · {dataset?.columns.length} fields</div></div></div>
-        <button data-testid="button-reset-demo" onClick={reset} className="mt-2 flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-[11px] text-[#323130] hover:bg-[#edebe9]"><Activity size={13} className="text-[#605e5c]"/> Reset to demo</button>
+        <div className="flex items-start gap-2 rounded-[4px] border border-[#d8dde4] bg-white p-2.5"><Database size={14} className="mt-0.5 shrink-0 text-[#0078d4]"/><div className="min-w-0"><div className="truncate text-[11px] font-semibold text-[#1f2328]">{showNoFilesState ? 'No files' : (dataset?.name || 'Dataset')}</div><div className="mt-0.5 text-[10px] text-[#605e5c]">{showNoFilesState ? 'Start uploading' : `${dataset?.rows.length} rows · ${dataset?.columns.length} fields`}</div></div></div>
       </div>}
 
       <div className={`mt-auto rounded-[4px] border border-[#d8dde4] bg-white ${sidebarCollapsed ? 'mx-auto p-2' : 'p-2.5'}`} title={sidebarCollapsed ? 'Your data stays in this browser' : undefined}>
@@ -1163,6 +1198,34 @@ export function Workspace() {
         <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
           <div className="min-w-0 space-y-5">
             {activeTab === 'data' ? <>
+              {showNoFilesState ? (
+                <section className="stat-card fine-grid appear px-6 py-12 text-center" data-testid="empty-no-files">
+                  <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[#dcece8] text-[#147b69]">
+                    <Upload size={20}/>
+                  </div>
+                  <h2 className="mt-4 text-base font-bold text-[#142a3d]">No files</h2>
+                  <p className="mx-auto mt-1 max-w-sm text-sm text-[#64748b]">
+                    {activeProject
+                      ? `“${activeProject.name}” has no uploaded files yet. Start uploading a CSV, TSV, or Excel file.`
+                      : 'This workspace has no project files yet. Start uploading after you select or create a project.'}
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="button-empty-import"
+                    onClick={() => {
+                      if (!ensureWorkspacePermission('upload')) return;
+                      if (!activeProject) { setProjectManagerOpen(true); return; }
+                      importIntentRef.current = 'new';
+                      fileRef.current?.click();
+                    }}
+                    disabled={uploadBusy || !canUploadDatasets}
+                    className="btn-primary mt-5 disabled:opacity-50"
+                    title={canUploadDatasets ? undefined : denyReason('upload')}
+                  >
+                    <Upload size={14}/> Start uploading
+                  </button>
+                </section>
+              ) : (
               <DatasetPreviewCard
                 dataset={dataset}
                 visibleRows={visibleRows}
@@ -1177,7 +1240,9 @@ export function Workspace() {
                 onDownload={exportCsv}
                 onError={setError}
               />
+              )}
 
+              {!showNoFilesState && <>
               <section className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                 <div className="stat-card p-5">
                   <div className="mb-4 flex items-start justify-between"><div><div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[.14em] text-[#147b69]"><BarChart3 size={14}/> Quick analysis</div><h2 className="mt-1 text-base font-bold text-[#142a3d]">Start with the shape</h2></div><span className="rounded-full bg-[#dcece8] px-2 py-1 text-[9px] font-semibold text-[#095e55]">01 / EXPLORE</span></div>
@@ -1207,6 +1272,7 @@ export function Workspace() {
                   <button data-testid="button-apply-filter" onClick={applyFilter} className="btn-secondary"><Filter size={13}/> Apply</button>
                 </div>
               </section>
+              </>}
             </> : <section className="stat-card min-h-[420px] p-5 appear">
               <div className="mb-5 flex items-start justify-between"><div><div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[.14em] text-[#147b69]"><BarChart3 size={14}/> Notebook</div><h2 className="mt-1 text-lg font-bold text-[#142a3d]">Analysis results</h2><p className="mt-1 text-xs text-[#64748b]">Computed locally from {dataset.name}</p></div><button data-testid="button-clear-results" disabled={!results.length} onClick={() => setSaved((old) => ({ ...old, results:[] }))} className="btn-secondary disabled:opacity-40"><Trash2 size={13}/> Clear all</button></div>
               {!results.length ? <div data-testid="empty-results" className="fine-grid rounded-xl border border-dashed border-[#d2dfe3] p-10 text-center"><div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[#dcece8] text-[#147b69]"><BarChart3 size={20}/></div><h3 className="mt-4 text-sm font-bold text-[#142a3d]">Your results will live here</h3><p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-[#64748b]">Run a summary, histogram, or t-test to create an auditable snapshot from the current dataset.</p><button data-testid="button-first-summary" onClick={() => { if (!ensureWorkspacePermission('run')) return; setActiveTab('data'); runDescriptive(); }} disabled={!canRunAnalyses} className="btn-primary mt-4 disabled:opacity-50">Run a summary</button></div> :
@@ -1252,7 +1318,7 @@ export function Workspace() {
             {!filteredCatalog.length && <div data-testid="catalog-empty" className="col-span-full rounded-xl border border-dashed border-[#d2dfe3] p-8 text-center text-xs text-[#64748b]">No methods match “{search}”. Try another search.</div>}
           </div>
         </section>
-        <footer className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-[#cbd8df] py-4 text-[10px] text-[#64748b]"><span className="flex items-center gap-1.5"><Check size={12} className="text-[#147b69]"/> Workspace saved locally</span><button data-testid="button-reset-footer" onClick={reset} className="btn-ghost !px-2 !py-1">Reset workspace <ChevronRight size={12}/></button></footer>
+        <footer className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-[#cbd8df] py-4 text-[10px] text-[#64748b]"><span className="flex items-center gap-1.5"><Check size={12} className="text-[#147b69]"/> Workspace saved locally</span><button data-testid="button-reset-footer" onClick={() => { clearDatasetView(); setActiveTab('data'); }} className="btn-ghost !px-2 !py-1">Clear dataset <ChevronRight size={12}/></button></footer>
         </>}
       </div>
     </main>

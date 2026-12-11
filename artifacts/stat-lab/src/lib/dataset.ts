@@ -1,5 +1,13 @@
 import type { Dataset } from '@/lib/workspace-types';
 
+/** Empty dataset used when a project/workspace has no uploaded files. */
+export const emptyDataset: Dataset = {
+  name: 'No dataset',
+  columns: [],
+  rows: [],
+};
+
+/** Legacy sample dataset — not auto-loaded into Data & Explore. */
 export const demo: Dataset = {
   name: 'Field study · spring cohort',
   columns: [{ name: 'participant', type: 'text' }, { name: 'condition', type: 'category' }, { name: 'hours_sleep', type: 'number' }, { name: 'focus_score', type: 'number' }, { name: 'recall_pct', type: 'number' }, { name: 'study_minutes', type: 'number' }],
@@ -122,7 +130,7 @@ export const numericFields = (d: Dataset | null | undefined) =>
   (d?.columns ?? []).filter((c) => c.type === 'number').map((c) => c.name);
 
 /** Normalize a possibly incomplete dataset from storage/API so UI code can assume columns/rows exist. */
-export function ensureDataset(value: unknown, fallback: Dataset = demo): Dataset {
+export function ensureDataset(value: unknown, fallback: Dataset = emptyDataset): Dataset {
   if (!value || typeof value !== 'object') return fallback;
   const record = value as Partial<Dataset>;
   const columns = Array.isArray(record.columns)
