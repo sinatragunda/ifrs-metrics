@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, ArrowDownToLine, ArrowRight, BarChart3, Check, ChevronDown, ChevronRight, CircleHelp, Database, FileSpreadsheet, Filter, FlaskConical, Folder, FolderOpen, FolderPlus, Layers3, MessageSquareText, PanelLeftClose, PanelLeftOpen, Search, Sparkles, Table2, Trash2, Upload, X } from 'lucide-react';
+import { Activity, ArrowDownToLine, ArrowRight, BarChart3, Check, ChevronDown, ChevronRight, CircleHelp, Database, FileSpreadsheet, Filter, FlaskConical, Folder, FolderOpen, FolderPlus, Layers3, MessageSquareText, PanelLeftClose, PanelLeftOpen, Search, Sparkles, Table2, Trash2, Upload, Workflow, X } from 'lucide-react';
 import { Link, Redirect } from 'wouter';
 import * as XLSX from 'xlsx';
 import { useSessionUser } from '@/auth/session';
 import { DatasetPreviewCard } from '@/components/project/DatasetPreviewCard';
 import { UserAccountMenu } from '@/components/UserAccountMenu';
+import { WorkflowPipeline } from '@/components/workflow/WorkflowPipeline';
 import { catalog, columnLetter, emptyDataset, ensureDataset, fmt, mean, numericFields, nums, toDataset, toDatasetFromMatrix, twoSidedTPValue, variance } from '@/lib/dataset';
 import { visibleProjectsInWorkspace, visibleWorkspaces } from '@/lib/project-access';
 import { httpService } from '@/lib/http-service';
@@ -272,7 +273,7 @@ export function Workspace() {
   const dataset = ensureDataset(saved.dataset);
   const results = Array.isArray(saved.results) ? saved.results : [];
   const messages = Array.isArray(saved.messages) ? saved.messages : [];
-  const [activeTab, setActiveTab] = useState<'lab' | 'data' | 'results'>(() => {
+  const [activeTab, setActiveTab] = useState<'lab' | 'data' | 'results' | 'workflow'>(() => {
     const onAppRoute = window.location.pathname.includes('/workspace/app');
     const store = readProjectStore();
     // /workspace/app opens Data only when signed in with an active project
@@ -950,7 +951,6 @@ export function Workspace() {
   const activeProject = workspaceProjects.find((project) => project.id === projectStore.activeProjectId);
   const hasProjectFiles = Boolean(activeProject?.files?.length);
   const showNoFilesState = !hasProjectFiles;
-
   useEffect(() => {
     setProjectStore((old) => {
       const workspaces = visibleWorkspaces(old.workspaces, user);
@@ -1122,6 +1122,7 @@ export function Workspace() {
         if (!hasProjectFiles) clearDatasetView();
         setActiveTab('data');
       }} className={`mt-0.5 flex items-center rounded-[4px] py-2 text-[12px] transition ${sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'} ${activeTab === 'data' ? 'bg-[#cce4f7] font-semibold text-[#003966]' : 'text-[#323130] hover:bg-[#edebe9]'}`}><Table2 size={15} className={activeTab === 'data' ? 'text-[#0078d4]' : 'text-[#605e5c]'}/>{!sidebarCollapsed && 'Data & explore'}</button>
+      <button title="Workflow" aria-label="Workflow" data-testid="nav-workflow" onClick={() => setActiveTab('workflow')} className={`mt-0.5 flex items-center rounded-[4px] py-2 text-[12px] transition ${sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'} ${activeTab === 'workflow' ? 'bg-[#cce4f7] font-semibold text-[#003966]' : 'text-[#323130] hover:bg-[#edebe9]'}`}><Workflow size={15} className={activeTab === 'workflow' ? 'text-[#0078d4]' : 'text-[#605e5c]'}/>{!sidebarCollapsed && 'Workflow'}</button>
       <button title="Results" aria-label={`Results, ${results.length}`} data-testid="nav-results" onClick={() => setActiveTab('results')} className={`mt-0.5 flex items-center rounded-[4px] py-2 text-[12px] transition ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-2.5'} ${activeTab === 'results' ? 'bg-[#cce4f7] font-semibold text-[#003966]' : 'text-[#323130] hover:bg-[#edebe9]'}`}><span className={`flex items-center ${sidebarCollapsed ? '' : 'gap-2.5'}`}><BarChart3 size={15} className={activeTab === 'results' ? 'text-[#0078d4]' : 'text-[#605e5c]'}/>{!sidebarCollapsed && 'Results'}</span>{!sidebarCollapsed && <span className="mono text-[10px] text-[#605e5c]">{results.length}</span>}</button>
 
       {!sidebarCollapsed && <div className="mx-1 mt-6 border-t border-[#d8dde4] pt-4">
@@ -1145,10 +1146,14 @@ export function Workspace() {
               <button type="button" onClick={() => setActiveTab('lab')} className={`hover:text-[#147b69] hover:underline ${activeTab === 'lab' ? 'font-semibold text-[#40596b]' : ''}`}>Manage Workspaces</button>
               {activeTab !== 'lab' && <>
                 <span>/</span>
-                <span className="font-semibold text-[#40596b]">{activeTab === 'data' ? 'Data & Explore' : 'Results'}</span>
+                <span className="font-semibold text-[#40596b]">
+                  {activeTab === 'data' ? 'Data & Explore' : activeTab === 'workflow' ? 'Workflow' : 'Results'}
+                </span>
               </>}
             </div>
-            <div className="md:hidden truncate text-sm font-semibold">{activeTab === 'lab' ? 'Manage Workspaces' : activeTab === 'data' ? 'Data & explore' : 'Results'}</div>
+            <div className="md:hidden truncate text-sm font-semibold">
+              {activeTab === 'lab' ? 'Manage Workspaces' : activeTab === 'data' ? 'Data & explore' : activeTab === 'workflow' ? 'Workflow' : 'Results'}
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <span className="hidden items-center gap-1.5 rounded-full border border-[#9bbeb7] bg-[#dcece8] px-2.5 py-1 text-[10px] font-semibold text-[#095e55] sm:flex"><span className="h-1.5 w-1.5 rounded-full bg-[#147b69]"/> Browser session</span>
@@ -1185,6 +1190,26 @@ export function Workspace() {
               setProjectManagerOpen(true);
             }}
           />
+        ) : activeTab === 'workflow' ? (
+          <div className="appear space-y-5">
+            <div>
+              <div className="mb-2 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[.18em] text-[#147b69]">
+                <span className="h-px w-5 bg-[#147b69]"/> Dataset pipeline
+              </div>
+              <h1 className="display text-[28px] font-extrabold leading-tight tracking-[-.04em] text-[#142a3d] md:text-[34px]">
+                Workflow
+              </h1>
+              <p className="mt-2 max-w-xl text-sm text-[#64748b]">
+                Stack inputs vertically, wire them into the next layer, and collect results in Composite.
+              </p>
+            </div>
+            <WorkflowPipeline
+              projectId={activeProject?.id}
+              workspaceId={activeWorkspaceId}
+              canRun={canRunAnalyses}
+              denyReason={denyReason('run')}
+            />
+          </div>
         ) : <>
         <div className="mb-6 flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
           <div className="appear">
