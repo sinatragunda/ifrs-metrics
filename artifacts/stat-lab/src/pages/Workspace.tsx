@@ -5,7 +5,7 @@ import * as XLSX from 'xlsx';
 import { useSessionUser } from '@/auth/session';
 import { DatasetPreviewCard } from '@/components/project/DatasetPreviewCard';
 import { UserAccountMenu } from '@/components/UserAccountMenu';
-import { WorkflowPipeline } from '@/components/workflow/WorkflowPipeline';
+import { WorkflowPipeline, workflowDatasetsFromFiles } from '@/components/workflow/WorkflowPipeline';
 import { catalog, columnLetter, emptyDataset, ensureDataset, fmt, mean, numericFields, nums, toDataset, toDatasetFromMatrix, twoSidedTPValue, variance } from '@/lib/dataset';
 import { visibleProjectsInWorkspace, visibleWorkspaces } from '@/lib/project-access';
 import { httpService } from '@/lib/http-service';
@@ -355,6 +355,8 @@ export function Workspace() {
         }
     },[projectManagerOpen]);
 
+  const tabBootstrappedRef = useRef(false);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -362,13 +364,19 @@ export function Workspace() {
       .then((next) => {
         if (cancelled) return;
         setProjectStore(next);
+        // Only set the initial tab once — never yank the user off Workflow/Results later.
+        if (tabBootstrappedRef.current) return;
+        tabBootstrappedRef.current = true;
         const onAppRoute = window.location.pathname.includes('/workspace/app');
         if (!user || !next.activeProjectId) setActiveTab('lab');
         else if (onAppRoute) setActiveTab('data');
       })
       .catch((error) => {
         if (cancelled) return;
-        if (!user || !projectStore.activeProjectId) setActiveTab('lab');
+        if (!tabBootstrappedRef.current) {
+          tabBootstrappedRef.current = true;
+          if (!user || !projectStore.activeProjectId) setActiveTab('lab');
+        }
         showErrorPopup(error instanceof Error ? error.message : 'Failed to load workspaces.');
       });
 
@@ -951,6 +959,19 @@ export function Workspace() {
   const activeProject = workspaceProjects.find((project) => project.id === projectStore.activeProjectId);
   const hasProjectFiles = Boolean(activeProject?.files?.length);
   const showNoFilesState = !hasProjectFiles;
+  const workflowDatasets = useMemo(
+    () => workflowDatasetsFromFiles(
+      workspaceProjects.flatMap((project) =>
+        project.files.map((file) => ({
+          ...file,
+          // Prefer dataset version id for workflow input wiring.
+          id: String(file.versionId ?? file.datasetId ?? file.id),
+          projectName: project.name,
+        })),
+      ),
+    ),
+    [workspaceProjects],
+  );
   useEffect(() => {
     setProjectStore((old) => {
       const workspaces = visibleWorkspaces(old.workspaces, user);
@@ -1200,10 +1221,11 @@ export function Workspace() {
                 Workflow
               </h1>
               <p className="mt-2 max-w-xl text-sm text-[#64748b]">
-                Stack inputs vertically, wire them into the next layer, and collect results in Composite.
+                Stack inputs vertically, wire them into the next layer, and collect results in Presentation.
               </p>
             </div>
             <WorkflowPipeline
+              datasets={workflowDatasets}
               projectId={activeProject?.id}
               workspaceId={activeWorkspaceId}
               canRun={canRunAnalyses}

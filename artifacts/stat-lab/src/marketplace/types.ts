@@ -34,8 +34,8 @@ export type CartItem = {
 };
 
 export type LabCheckoutSelection = {
-  /** Exactly one of plan / lightSupport / dedicatedSupport should be set. */
-  plan: "fortnight" | "monthly" | null;
+  /** Exactly one paid lab option should be set. */
+  selfSupport: "fortnight" | "monthly" | null;
   lightSupport: "fortnight" | "monthly" | null;
   dedicatedSupport: "fortnight" | "monthly" | null;
 };

@@ -19,6 +19,14 @@ function CheckIcon() {
   );
 }
 
+function CrossIcon() {
+  return (
+    <svg className="pricing-cross" viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M5.5 5.5 14.5 14.5M14.5 5.5 5.5 14.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 function Arrow() {
   return (
     <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -63,7 +71,7 @@ function CadenceBlock({
 }
 
 function emptyCheckoutSelection(): Record<PricingCheckoutKey, BillingCadence | null> {
-  return { plan: null, lightSupport: null, dedicatedSupport: null };
+  return { selfSupport: null, lightSupport: null, dedicatedSupport: null };
 }
 
 function defaultCadence(plan: PricingPlan): BillingCadence {
@@ -84,7 +92,7 @@ export function PricingOptions() {
   );
 
   const goCheckout = (selection: {
-    plan: BillingCadence | null;
+    selfSupport: BillingCadence | null;
     lightSupport: BillingCadence | null;
     dedicatedSupport: BillingCadence | null;
   }) => {
@@ -107,11 +115,8 @@ export function PricingOptions() {
         <div className="section-head">
           <div>
             <p className="section-index">Pricing</p>
-            <h2 className="section-title" id="pricing-title">Choose the coverage you need.</h2>
+            <h3 className="section-title" id="pricing-title">Choose the essential plan for your business</h3>
           </div>
-          <p className="section-description">
-            Every subscription includes all three planned reports: IFRS 16, IFRS 9, and IFRS 17.
-          </p>
         </div>
 
         <div className="pricing-grid">
@@ -175,6 +180,9 @@ export function PricingOptions() {
                     {plan.includes.map((item) => (
                       <li key={item}><CheckIcon /> {item}</li>
                     ))}
+                    {(plan.excludes ?? []).map((item) => (
+                      <li key={`exclude-${item}`} className="is-excluded"><CrossIcon /> {item}</li>
+                    ))}
                   </ul>
                 </div>
               </article>
@@ -183,7 +191,7 @@ export function PricingOptions() {
         </div>
 
         <p className="pricing-note">
-          Support prices exclude tax. Choosing a plan adds it to the shared cart with Loans & Deposits and opens checkout review — it does not start a subscription or take payment.
+          All prices are exclusive of tax. Different taxes are applied in different regions
         </p>
       </div>
     </section>

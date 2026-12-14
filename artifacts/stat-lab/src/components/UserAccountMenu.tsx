@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Info, LogOut, UserRound, X } from 'lucide-react';
+import { ClipboardList, Info, LogOut, UserRound, X } from 'lucide-react';
 import { useClerk } from '@clerk/react';
 import { Link, useLocation } from 'wouter';
 import { useSessionUser } from '@/auth/session';
@@ -122,6 +122,13 @@ export function UserAccountMenu({
           >
             <UserRound size={14} />
             View Account
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            className="cursor-pointer gap-2 focus:bg-[#f4f8f8] focus:text-[#142a3d]"
+            onSelect={() => setLocation('/account/audit')}
+          >
+            <ClipboardList size={14} />
+            Audit
           </DropdownMenuItem>
           <DropdownMenuItem
             className="cursor-pointer gap-2 focus:bg-[#f4f8f8] focus:text-[#142a3d]"

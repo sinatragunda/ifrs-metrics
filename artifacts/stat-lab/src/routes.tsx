@@ -14,6 +14,7 @@ import { CheckoutReviewPage } from '@/pages/CheckoutReviewPage';
 import { ConfirmInvitationPage } from '@/pages/ConfirmInvitation';
 import { PaymentsForwardPage } from '@/pages/PaymentsForwardPage';
 import { SoftwareVersionsPage } from '@/pages/SoftwareVersions';
+import { UserAuditRoute } from '@/pages/UserAudit';
 import { WorkspaceAppRoute } from '@/pages/Workspace';
 import { WorkspaceWelcomePage } from '@/pages/WorkspaceWelcome';
 import  {SignUpComplete} from  '@/pages/SignupComplete';
@@ -32,6 +33,7 @@ export function LocalRoutes() {
         <Route path="/payments" component={PaymentsForwardPage}/>
         <Route path="/software_versions" component={SoftwareVersionsPage}/>
         <Route path="/account/billing" component={ClerkSetupPage}/>
+        <Route path="/account/audit" component={ClerkSetupPage}/>
         <Route path="/account" component={ClerkSetupPage}/>
         <Route path="/checkout" component={ClerkSetupPage}/>
         <Route path="/sign-in/*?" component={ClerkSetupPage}/>
@@ -63,6 +65,16 @@ export function ClerkRoutes() {
     const next = stripBase(to);
     const current = `${location}${window.location.search}${window.location.hash}`;
     if (next === location || next === current || next === `${location}${window.location.search}`) return;
+    // After OTP, Clerk may try /workspace — keep tryPlan users on checkout instead.
+    const onAuthRoute = location.startsWith('/sign-in') || location.startsWith('/sign-up');
+    const toCheckout = next === '/checkout' || next.startsWith('/checkout?');
+    if (toCheckout) {
+      if (replace) setLocation(next, { replace: true });
+      else setLocation(next);
+      return;
+    }
+    const toWorkspace = next === '/workspace' || next.startsWith('/workspace?') || next.startsWith('/workspace/');
+    if (!onAuthRoute && toWorkspace && !next.startsWith('/workspace/welcome')) return;
     if (replace) setLocation(next, { replace: true });
     else setLocation(next);
   };
@@ -89,6 +101,7 @@ export function ClerkRoutes() {
         <Route path="/payments" component={PaymentsForwardPage}/>
         <Route path="/software_versions" component={SoftwareVersionsPage}/>
         <Route path="/account/billing" component={AccountBillingRoute}/>
+        <Route path="/account/audit" component={UserAuditRoute}/>
         <Route path="/account" component={AccountRoute}/>
         <Route path="/checkout" component={CheckoutReviewPage}/>
         <Route path="/sign-in/*?" component={SignInPage}/>

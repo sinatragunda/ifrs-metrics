@@ -4,7 +4,10 @@ import type { ProjectFile } from '@/lib/workspace-types';
 import { httpService } from '@/lib/http-service';
 import '@/assets/styles/workflow/WorkflowPipeline.css';
 
-const DATASETRUN_API_URL = String(import.meta.env.VITE_DATASETRUN_API_URL ?? 'datasetrun').replace(/^\/+/, '');
+const WORKFLOW_API_BASE = String(import.meta.env.VITE_DATASET_WORKFLOW_API_URL ?? 'dataset_workflow')
+  .replace(/^\/+/, '')
+  .replace(/\/+$/, '');
+const WORKFLOW_TEMPLATE_API_URL = `${WORKFLOW_API_BASE}/template`;
 
 export type WorkflowDatasetOption = {
   id: string;
@@ -14,7 +17,15 @@ export type WorkflowDatasetOption = {
   columns?: number;
 };
 
-type StepKind = 'input' | 'process' | 'output';
+export type WorkflowTemplateOption = {
+  id: string;
+  value: string;
+};
+
+/** @deprecated Prefer WorkflowTemplateOption */
+export type PresentationOption = WorkflowTemplateOption;
+
+type StepKind = 'scheduling' | 'input' | 'process' | 'presentation';
 
 type WorkflowNode = {
   id: string;
@@ -22,9 +33,29 @@ type WorkflowNode = {
   label: string;
   x: number;
   y: number;
-  /** Selected /datasetrun id for input nodes */
+  /** Selected /dataset_workflow id for input nodes */
   datasetId: string;
+  /** Selected schedulingOptions.id for scheduling nodes */
+  schedulingOptionId: string;
+  /** Selected presentationOptions.id for presentation nodes */
+  presentationOptionId: string;
 };
+
+function hasInputSocket(kind: StepKind) {
+  // Scheduling is a source-only trigger; Input (and later layers) accept plugs.
+  return kind !== 'scheduling';
+}
+
+function hasOutputSocket(kind: StepKind) {
+  return kind !== 'presentation';
+}
+
+function kindLabel(kind: StepKind) {
+  if (kind === 'scheduling') return 'Scheduling';
+  if (kind === 'input') return 'Input';
+  if (kind === 'process') return 'Process';
+  return 'Presentation';
+}
 
 type WorkflowEdge = {
   id: string;
@@ -39,6 +70,8 @@ type PipelineRunResult = {
 };
 
 type WorkflowPipelineProps = {
+  /** Project dataset versions for Input nodes. */
+  datasets?: WorkflowDatasetOption[];
   projectId?: string | null;
   workspaceId?: string | null;
   canRun?: boolean;
@@ -61,7 +94,7 @@ type DraftWire = {
 
 const NODE_W = 220;
 const NODE_H_EST = 168;
-const LAYER_X = { input: 48, process: 340, output: 640 };
+const LAYER_X = { scheduling: 48, input: 320, process: 600, presentation: 880 };
 const LAYER_GAP_Y = 28;
 
 function uid(prefix: string) {
@@ -73,18 +106,21 @@ function stackY(index: number) {
 }
 
 function defaultGraph(): { nodes: WorkflowNode[]; edges: WorkflowEdge[] } {
+  const schedulingId = uid('sched');
   const inputId = uid('in');
   const processId = uid('proc');
-  const outputId = uid('out');
+  const presentationId = uid('pres');
   return {
     nodes: [
-      { id: inputId, kind: 'input', label: '', x: LAYER_X.input, y: stackY(0), datasetId: '' },
-      { id: processId, kind: 'process', label: 'Transform / run', x: LAYER_X.process, y: stackY(0), datasetId: '' },
-      { id: outputId, kind: 'output', label: 'Composite', x: LAYER_X.output, y: stackY(0), datasetId: '' },
+      { id: schedulingId, kind: 'scheduling', label: '', x: LAYER_X.scheduling, y: stackY(0), datasetId: '', schedulingOptionId: '', presentationOptionId: '' },
+      { id: inputId, kind: 'input', label: '', x: LAYER_X.input, y: stackY(0), datasetId: '', schedulingOptionId: '', presentationOptionId: '' },
+      { id: processId, kind: 'process', label: 'Transform / run', x: LAYER_X.process, y: stackY(0), datasetId: '', schedulingOptionId: '', presentationOptionId: '' },
+      { id: presentationId, kind: 'presentation', label: '', x: LAYER_X.presentation, y: stackY(0), datasetId: '', schedulingOptionId: '', presentationOptionId: '' },
     ],
     edges: [
+      { id: uid('e'), from: schedulingId, to: inputId },
       { id: uid('e'), from: inputId, to: processId },
-      { id: uid('e'), from: processId, to: outputId },
+      { id: uid('e'), from: processId, to: presentationId },
     ],
   };
 }
@@ -187,17 +223,37 @@ function normalizeDatasetRunOptions(payload: unknown): WorkflowDatasetOption[] {
   });
 }
 
+function normalizeTemplateOptions(payload: unknown, key: string, fallbackPrefix: string): WorkflowTemplateOption[] {
+  const root = asRecord(payload);
+  const list = root && Array.isArray(root[key]) ? root[key] as unknown[] : [];
+  return list.flatMap((item, index) => {
+    const record = asRecord(item);
+    if (!record) return [];
+    // Backend enum_template uses numeric `id` + string `code` — prefer code for stable values.
+    const id = pickString(record, ['code', 'key', 'id']) || `${fallbackPrefix}-${index}`;
+    const value = pickString(record, ['value', 'label', 'name', 'title']) || id;
+    return [{ id, value }];
+  });
+}
+
 function nodeTitle(
   node: WorkflowNode,
   datasetById: Map<string, WorkflowDatasetOption>,
+  optionMaps?: {
+    schedulingById?: Map<string, WorkflowTemplateOption>;
+    presentationById?: Map<string, WorkflowTemplateOption>;
+  },
 ) {
   const custom = node.label.trim();
   if (custom) return custom;
+  if (node.kind === 'scheduling') {
+    return optionMaps?.schedulingById?.get(node.schedulingOptionId)?.value || 'Scheduling';
+  }
   if (node.kind === 'input') {
     return datasetById.get(node.datasetId)?.name || 'Input';
   }
   if (node.kind === 'process') return 'Process';
-  return 'Composite';
+  return optionMaps?.presentationById?.get(node.presentationOptionId)?.value || 'Presentation';
 }
 
 /**
@@ -205,6 +261,7 @@ function nodeTitle(
  * Removable: delete this file + WorkflowPipeline.css + Workspace "Workflow" tab wiring.
  */
 export function WorkflowPipeline({
+  datasets: datasetsProp = [],
   projectId,
   workspaceId,
   canRun = true,
@@ -216,9 +273,10 @@ export function WorkflowPipeline({
   const [busy, setBusy] = useState(false);
   const [runResult, setRunResult] = useState<PipelineRunResult | null>(null);
   const [error, setError] = useState('');
-  const [datasets, setDatasets] = useState<WorkflowDatasetOption[]>([]);
-  const [datasetsLoading, setDatasetsLoading] = useState(false);
-  const [datasetsError, setDatasetsError] = useState('');
+  const [schedulingOptions, setSchedulingOptions] = useState<WorkflowTemplateOption[]>([]);
+  const [presentationOptions, setPresentationOptions] = useState<WorkflowTemplateOption[]>([]);
+  const [templateLoading, setTemplateLoading] = useState(false);
+  const [templateError, setTemplateError] = useState('');
   const [dragNode, setDragNode] = useState<DragNodeState | null>(null);
   const [draftWire, setDraftWire] = useState<DraftWire | null>(null);
   const [paths, setPaths] = useState<{ id: string; d: string }[]>([]);
@@ -228,21 +286,36 @@ export function WorkflowPipeline({
   const dragNodeRef = useRef<DragNodeState | null>(null);
   const draftWireRef = useRef<DraftWire | null>(null);
 
+  const datasets = datasetsProp;
+
+  const schedulingNodes = useMemo(() => nodes.filter((n) => n.kind === 'scheduling'), [nodes]);
   const inputNodes = useMemo(() => nodes.filter((n) => n.kind === 'input'), [nodes]);
   const processNodes = useMemo(() => nodes.filter((n) => n.kind === 'process'), [nodes]);
-  const outputNode = useMemo(() => nodes.find((n) => n.kind === 'output') ?? null, [nodes]);
+  const presentationNode = useMemo(() => nodes.find((n) => n.kind === 'presentation') ?? null, [nodes]);
   const nodeById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   const datasetById = useMemo(
     () => new Map(datasets.map((dataset) => [dataset.id, dataset])),
     [datasets],
   );
+  const schedulingById = useMemo(
+    () => new Map(schedulingOptions.map((option) => [option.id, option])),
+    [schedulingOptions],
+  );
+  const presentationById = useMemo(
+    () => new Map(presentationOptions.map((option) => [option.id, option])),
+    [presentationOptions],
+  );
+  const titleMaps = useMemo(
+    () => ({ schedulingById, presentationById }),
+    [schedulingById, presentationById],
+  );
 
   useEffect(() => {
     let cancelled = false;
-    setDatasetsLoading(true);
-    setDatasetsError('');
+    setTemplateLoading(true);
+    setTemplateError('');
     httpService
-      .get(DATASETRUN_API_URL, {
+      .get(WORKFLOW_TEMPLATE_API_URL, {
         notifyError: false,
         showLoading: false,
         query: {
@@ -252,15 +325,19 @@ export function WorkflowPipeline({
       })
       .then((payload) => {
         if (cancelled) return;
-        setDatasets(normalizeDatasetRunOptions(payload));
+        setSchedulingOptions(normalizeTemplateOptions(payload, 'schedulingOptions', 'scheduling'));
+        setPresentationOptions(normalizeTemplateOptions(payload, 'presentationOptions', 'presentation'));
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setDatasets([]);
-        setDatasetsError(err instanceof Error ? err.message.replace(/^HTTP\s+/, '') : 'Failed to load dataset runs.');
+        setSchedulingOptions([]);
+        setPresentationOptions([]);
+        setTemplateError(
+          err instanceof Error ? err.message.replace(/^HTTP\s+/, '') : 'Failed to load workflow template.',
+        );
       })
       .finally(() => {
-        if (!cancelled) setDatasetsLoading(false);
+        if (!cancelled) setTemplateLoading(false);
       });
     return () => {
       cancelled = true;
@@ -269,6 +346,22 @@ export function WorkflowPipeline({
 
   const updateNode = (id: string, patch: Partial<WorkflowNode>) => {
     setNodes((current) => current.map((node) => (node.id === id ? { ...node, ...patch } : node)));
+    setRunResult(null);
+  };
+
+  const addSchedulingNode = () => {
+    const index = schedulingNodes.length;
+    const next: WorkflowNode = {
+      id: uid('sched'),
+      kind: 'scheduling',
+      label: '',
+      x: LAYER_X.scheduling,
+      y: stackY(index),
+      datasetId: '',
+      schedulingOptionId: '',
+      presentationOptionId: '',
+    };
+    setNodes((current) => [...current, next]);
     setRunResult(null);
   };
 
@@ -281,6 +374,8 @@ export function WorkflowPipeline({
       x: LAYER_X.input,
       y: stackY(index),
       datasetId: '',
+      schedulingOptionId: '',
+      presentationOptionId: '',
     };
     setNodes((current) => [...current, next]);
     setRunResult(null);
@@ -295,6 +390,8 @@ export function WorkflowPipeline({
       x: LAYER_X.process,
       y: stackY(index),
       datasetId: '',
+      schedulingOptionId: '',
+      presentationOptionId: '',
     };
     setNodes((current) => [...current, next]);
     setRunResult(null);
@@ -302,7 +399,7 @@ export function WorkflowPipeline({
 
   const removeNode = (id: string) => {
     const target = nodeById.get(id);
-    if (!target || target.kind === 'output') return;
+    if (!target || target.kind === 'presentation') return;
     if (target.kind === 'input' && inputNodes.length <= 1) {
       setError('Keep at least one data input node.');
       return;
@@ -325,10 +422,11 @@ export function WorkflowPipeline({
     const from = nodesRef.current.find((node) => node.id === fromId);
     const to = nodesRef.current.find((node) => node.id === toId);
     if (!from || !to) return;
-    if (from.kind === 'output' || to.kind === 'input') return;
-    // Inputs feed rightward into process/output; process feeds output.
-    if (from.kind === 'input' && to.kind !== 'process' && to.kind !== 'output') return;
-    if (from.kind === 'process' && to.kind !== 'output' && to.kind !== 'process') return;
+    if (!hasOutputSocket(from.kind) || !hasInputSocket(to.kind)) return;
+    // Scheduling → Input → Process → Presentation (and process may chain).
+    if (from.kind === 'scheduling' && to.kind !== 'input') return;
+    if (from.kind === 'input' && to.kind !== 'process' && to.kind !== 'presentation') return;
+    if (from.kind === 'process' && to.kind !== 'presentation' && to.kind !== 'process') return;
     setEdges((current) => {
       if (current.some((edge) => edge.from === fromId && edge.to === toId)) return current;
       return [...current, { id: uid('e'), from: fromId, to: toId }];
@@ -342,13 +440,22 @@ export function WorkflowPipeline({
       return;
     }
     setError('');
-    const missingInput = inputNodes.find((node) => !node.datasetId);
-    if (missingInput) {
-      setError(`Choose a dataset run on “${nodeTitle(missingInput, datasetById)}”.`);
+    const missingSchedule = schedulingNodes.find((node) => !node.schedulingOptionId);
+    if (missingSchedule) {
+      setError(`Choose a scheduling option on “${nodeTitle(missingSchedule, datasetById, titleMaps)}”.`);
       return;
     }
-    if (!outputNode) {
-      setError('Output node is missing.');
+    const missingInput = inputNodes.find((node) => !node.datasetId);
+    if (missingInput) {
+      setError(`Choose a dataset run on “${nodeTitle(missingInput, datasetById, titleMaps)}”.`);
+      return;
+    }
+    if (!presentationNode) {
+      setError('Presentation node is missing.');
+      return;
+    }
+    if (!presentationNode.presentationOptionId) {
+      setError('Choose a presentation option on the Presentation node.');
       return;
     }
 
@@ -361,26 +468,62 @@ export function WorkflowPipeline({
 
     setBusy(true);
     window.setTimeout(() => {
-      const trail = [...inputNodes, ...processNodes, outputNode].map((node) => {
-        if (node.kind === 'input') {
-          const dataset = datasetById.get(node.datasetId);
+      const trail = [...schedulingNodes, ...inputNodes, ...processNodes, presentationNode].map((node) => {
+        if (node.kind === 'scheduling') {
+          const option = schedulingById.get(node.schedulingOptionId);
           return {
             id: node.id,
-            label: nodeTitle(node, datasetById),
-            detail: dataset
-              ? `${dataset.name} (${dataset.projectName})${dataset.rows != null ? ` · ${dataset.rows} rows` : ''}`
-              : 'Source dataset missing',
+            label: nodeTitle(node, datasetById, titleMaps),
+            detail: option
+              ? `Schedule · ${option.value} (no inbound plug)`
+              : 'Scheduling option missing',
+          };
+        }
+        if (node.kind === 'input') {
+          const dataset = datasetById.get(node.datasetId);
+          const sources = (inbound.get(node.id) || [])
+            .map((id) => {
+              const source = nodeById.get(id);
+              return source ? nodeTitle(source, datasetById, titleMaps) : '';
+            })
+            .filter(Boolean);
+          return {
+            id: node.id,
+            label: nodeTitle(node, datasetById, titleMaps),
+            detail: [
+              dataset
+                ? `${dataset.name} (${dataset.projectName})${dataset.rows != null ? ` · ${dataset.rows} rows` : ''}`
+                : 'Source dataset missing',
+              sources.length ? `Fed by ${sources.map((label) => `“${label}”`).join(', ')}` : null,
+            ].filter(Boolean).join(' · '),
+          };
+        }
+        if (node.kind === 'presentation') {
+          const option = presentationById.get(node.presentationOptionId);
+          const sources = (inbound.get(node.id) || [])
+            .map((id) => {
+              const source = nodeById.get(id);
+              return source ? nodeTitle(source, datasetById, titleMaps) : '';
+            })
+            .filter(Boolean);
+          return {
+            id: node.id,
+            label: nodeTitle(node, datasetById, titleMaps),
+            detail: [
+              option ? `Option · ${option.value}` : 'Presentation option missing',
+              sources.length ? `Fed by ${sources.map((label) => `“${label}”`).join(', ')}` : null,
+            ].filter(Boolean).join(' · '),
           };
         }
         const sources = (inbound.get(node.id) || [])
           .map((id) => {
             const source = nodeById.get(id);
-            return source ? nodeTitle(source, datasetById) : '';
+            return source ? nodeTitle(source, datasetById, titleMaps) : '';
           })
           .filter(Boolean);
         return {
           id: node.id,
-          label: nodeTitle(node, datasetById),
+          label: nodeTitle(node, datasetById, titleMaps),
           detail: sources.length
             ? `Fed by ${sources.map((label) => `“${label}”`).join(', ')}`
             : 'No inbound connection',
@@ -389,7 +532,7 @@ export function WorkflowPipeline({
 
       setRunResult({
         at: new Date().toISOString(),
-        summary: `Composited ${inputNodes.length} input${inputNodes.length === 1 ? '' : 's'} through ${processNodes.length} process node${processNodes.length === 1 ? '' : 's'}.`,
+        summary: `Presented ${schedulingNodes.length} schedule${schedulingNodes.length === 1 ? '' : 's'} · ${inputNodes.length} input${inputNodes.length === 1 ? '' : 's'} through ${processNodes.length} process node${processNodes.length === 1 ? '' : 's'}.`,
         steps: trail,
       });
       setBusy(false);
@@ -521,6 +664,9 @@ export function WorkflowPipeline({
           <p className="wf-hint">Drag nodes to move. Drag an output plug onto an input plug to wire layers.</p>
         </div>
         <div className="wf-toolbar-actions">
+          <button type="button" className="wf-btn wf-btn-ghost" onClick={addSchedulingNode}>
+            <Plus size={14} /> Scheduling
+          </button>
           <button type="button" className="wf-btn wf-btn-ghost" onClick={addInputNode}>
             <Plus size={14} /> Input
           </button>
@@ -539,24 +685,17 @@ export function WorkflowPipeline({
         </div>
       </header>
 
-      {datasetsLoading && (
+      {!datasets.length && (
         <div className="wf-empty">
           <Upload size={16} />
-          <p>Loading dataset runs…</p>
+          <p>Import a dataset in Data & explore to populate Input dropdowns.</p>
         </div>
       )}
 
-      {!datasetsLoading && datasetsError && (
+      {!templateLoading && templateError && (
         <div className="wf-error" role="alert">
-          <span>Could not load /{DATASETRUN_API_URL}: {datasetsError}</span>
-          <button type="button" onClick={() => setDatasetsError('')} aria-label="Dismiss">×</button>
-        </div>
-      )}
-
-      {!datasetsLoading && !datasetsError && !datasets.length && (
-        <div className="wf-empty">
-          <Upload size={16} />
-          <p>No dataset runs returned from /{DATASETRUN_API_URL} yet.</p>
+          <span>Could not load /{WORKFLOW_TEMPLATE_API_URL}: {templateError}</span>
+          <button type="button" onClick={() => setTemplateError('')} aria-label="Dismiss">×</button>
         </div>
       )}
 
@@ -596,13 +735,13 @@ export function WorkflowPipeline({
               className="wf-node-header"
               onPointerDown={(event) => startNodeDrag(event, node.id)}
             >
-              <span>{node.kind === 'output' ? 'Composite' : node.kind === 'input' ? 'Input' : 'Process'}</span>
-              {node.kind !== 'output' && (
+              <span>{kindLabel(node.kind)}</span>
+              {node.kind !== 'presentation' && (
                 <button
                   type="button"
                   className="wf-node-remove"
                   onClick={() => removeNode(node.id)}
-                  aria-label={`Remove ${node.label}`}
+                  aria-label={`Remove ${node.label || kindLabel(node.kind)}`}
                 >
                   <Trash2 size={12} />
                 </button>
@@ -621,18 +760,72 @@ export function WorkflowPipeline({
                     />
                   </label>
                   <label className="wf-field">
-                    <span>Dataset run</span>
+                    <span>Dataset</span>
                     <select
                       value={node.datasetId}
                       onChange={(event) => updateNode(node.id, { datasetId: event.target.value })}
-                      disabled={datasetsLoading || !datasets.length}
+                      disabled={!datasets.length}
                     >
-                      <option value="">
-                        {datasetsLoading ? 'Loading…' : 'Select dataset run…'}
-                      </option>
+                      <option value="">Select dataset…</option>
                       {datasets.map((dataset) => (
                         <option key={dataset.id} value={dataset.id}>
                           {dataset.name}{dataset.projectName ? ` · ${dataset.projectName}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              ) : node.kind === 'scheduling' ? (
+                <>
+                  <label className="wf-field">
+                    <span>Optional name</span>
+                    <input
+                      value={node.label}
+                      placeholder="Optional"
+                      onChange={(event) => updateNode(node.id, { label: event.target.value })}
+                    />
+                  </label>
+                  <label className="wf-field">
+                    <span>Scheduling</span>
+                    <select
+                      value={node.schedulingOptionId}
+                      onChange={(event) => updateNode(node.id, { schedulingOptionId: event.target.value })}
+                      disabled={templateLoading || !schedulingOptions.length}
+                    >
+                      <option value="">
+                        {templateLoading ? 'Loading…' : 'Select scheduling…'}
+                      </option>
+                      {schedulingOptions.map((option) => (
+                        <option key={option.id} value={option.id}>
+                          {option.value}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              ) : node.kind === 'presentation' ? (
+                <>
+                  <label className="wf-field">
+                    <span>Optional name</span>
+                    <input
+                      value={node.label}
+                      placeholder="Optional"
+                      onChange={(event) => updateNode(node.id, { label: event.target.value })}
+                    />
+                  </label>
+                  <label className="wf-field">
+                    <span>Presentation</span>
+                    <select
+                      value={node.presentationOptionId}
+                      onChange={(event) => updateNode(node.id, { presentationOptionId: event.target.value })}
+                      disabled={templateLoading || !presentationOptions.length}
+                    >
+                      <option value="">
+                        {templateLoading ? 'Loading…' : 'Select presentation…'}
+                      </option>
+                      {presentationOptions.map((option) => (
+                        <option key={option.id} value={option.id}>
+                          {option.value}
                         </option>
                       ))}
                     </select>
@@ -648,31 +841,34 @@ export function WorkflowPipeline({
                 </label>
               )}
 
+              {node.kind === 'scheduling' && (
+                <p className="wf-node-note">Source trigger — no input plug. Wire into Input.</p>
+              )}
               {node.kind === 'process' && (
                 <p className="wf-node-note">Receives vertical inputs from the left layer.</p>
               )}
-              {node.kind === 'output' && (
-                <p className="wf-node-note">Final viewer — pipeline results collect here.</p>
+              {node.kind === 'presentation' && (
+                <p className="wf-node-note">Final presentation — options from /dataset_workflow/template.</p>
               )}
             </div>
 
-            {node.kind !== 'input' && (
+            {hasInputSocket(node.kind) && (
               <button
                 type="button"
                 className="wf-sock wf-sock-in"
                 data-sock-in=""
                 data-node-id={node.id}
-                aria-label={`Input plug for ${node.label}`}
+                aria-label={`Input plug for ${node.label || kindLabel(node.kind)}`}
                 title="Drop a wire here"
               />
             )}
-            {node.kind !== 'output' && (
+            {hasOutputSocket(node.kind) && (
               <button
                 type="button"
                 className="wf-sock wf-sock-out"
                 data-sock-out=""
                 data-node-id={node.id}
-                aria-label={`Output plug for ${node.label}`}
+                aria-label={`Output plug for ${node.label || kindLabel(node.kind)}`}
                 title="Drag to connect"
                 onPointerDown={(event) => startWireDrag(event, node.id)}
               />

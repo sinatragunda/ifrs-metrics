@@ -1,6 +1,6 @@
 export type BillingCadence = 'fortnight' | 'monthly';
 
-export type PricingCheckoutKey = 'plan' | 'lightSupport' | 'dedicatedSupport';
+export type PricingCheckoutKey = 'selfSupport' | 'lightSupport' | 'dedicatedSupport';
 
 export type PricingPlan = {
   id: string;
@@ -17,6 +17,8 @@ export type PricingPlan = {
   taxExcluded?: boolean;
   includesTitle: string;
   includes: string[];
+  /** Shown under includes with a red cross marker. */
+  excludes?: string[];
   ctaLabel: string;
   ctaHref?: string;
 };
@@ -50,79 +52,87 @@ export function planPriceForCadence(plan: PricingPlan, cadence: BillingCadence):
   return typeof amount === 'number' && Number.isFinite(amount) ? amount : null;
 }
 
+
 const pricingPlansSource: PricingPlan[] = [
-  {
-    id: 'all-reports',
-    title: 'All reports',
-    copy: 'Full access to the planned IFRS 16, IFRS 9, and IFRS 17 report workflows in one subscription.',
-    callout: 'Includes all three standards in one plan — no per-report add-ons.',
-    calloutIcon: '◆',
-    featured: true,
-    badge: 'Most popular',
-    checkoutKey: 'plan',
-    prices: { fortnight: 3.99, monthly: 6.99 },
-    includesTitle: "What's included",
-    includes: [
-      'IFRS 16 · Leases',
-      'IFRS 9 · Financial instruments',
-      'IFRS 17 · Insurance contracts',
-      'Workspace Lab access',
-    ],
-    ctaLabel: 'Choose plan',
-  },
-  {
-    id: 'light-support',
-    title: 'Light support',
-    copy: 'Task-based help when you need a hand with a specific report or review question.',
-    callout: 'Best for occasional guidance on scoped requests — tax excluded.',
-    calloutIcon: '◇',
-    checkoutKey: 'lightSupport',
-    prices: { fortnight: 80, monthly: 120 },
-    taxExcluded: true,
-    includesTitle: "What's included",
-    includes: [
-      'Help with specific requested tasks',
-      'Async guidance on report questions',
-      'Response within business hours',
-    ],
-    ctaLabel: 'Choose plan',
-  },
-  {
-    id: 'dedicated-support',
-    title: 'Dedicated support',
-    copy: 'Ongoing technical assistance for teams that need a steady partner through reporting cycles.',
-    callout: 'Dedicated technical assistance for deeper workflows — tax excluded.',
-    calloutIcon: '▣',
-    checkoutKey: 'dedicatedSupport',
-    prices: { fortnight: 180, monthly: 300 },
-    taxExcluded: true,
-    includesTitle: 'Everything in Light, and:',
-    includes: [
-      'Dedicated technical assistance',
-      'Priority response',
-      'Support through reporting cycles',
-    ],
-    ctaLabel: 'Choose plan',
-  },
-  {
-    id: 'enterprise',
-    title: 'Enterprise',
-    copy: 'Tailored reporting coverage, onboarding, and support for larger organizations.',
-    callout: 'Custom coverage for multi-team reporting, onboarding, and support needs.',
-    calloutIcon: '⌂',
-    checkoutKey: null,
-    prices: null,
-    includesTitle: 'Everything in Dedicated, and:',
-    includes: [
-      'Tailored reporting scope',
-      'Guided onboarding',
-      'Named support contact',
-      'Custom commercial terms',
-    ],
-    ctaLabel: 'Contact sales',
-    ctaHref: enterpriseInquiryHref,
-  },
+    {
+        id: 'self-support',
+        title: 'Self Support',
+        copy: 'Access the complete IFRS computational and analytical platform. Process financial datasets,risk models,calculate financial metrics',
+        callout: 'All three IFRS engines in one subscription — no separate module purchases.',
+        calloutIcon: '◆',
+        featured: true,
+        badge: 'Most popular',
+        checkoutKey: 'selfSupport',
+        prices: { fortnight: 9.99, monthly: 14.99 },
+        includesTitle: 'Included engines & capabilities',
+        includes: [
+            'IFRS 9 · Financial Instruments Engine',
+            'IFRS 16 · Lease Calculation Engine',
+            'IFRS 17 · Insurance Contracts Engine',
+            'Financial risk metrics and model calculations',
+        ],
+        excludes:['Custom ETL Pipelines'],
+        ctaLabel: 'Choose plan',
+    },
+    {
+        id: 'light-support',
+        title: 'On-demand Support',
+        copy: 'Get expert technical and analytical assistance with specific calculations, financial models, dataset processing, or IFRS-related questions whenever you need additional guidance.',
+        callout: 'Flexible, task-based assistance for occasional technical and analytical needs',
+        calloutIcon: '◇',
+        checkoutKey: 'lightSupport',
+        prices: { fortnight: 80, monthly: 120 },
+        includesTitle: "What's included",
+        includes: [
+            'Assistance with specific analytical tasks',
+            'Guidance on IFRS methodologies and calculations',
+            'Help with financial models and dataset analysis',
+            'Response within business hours',
+        ],
+        excludes:['Custom ETL Pipelines'],
+        ctaLabel: 'Choose plan',
+    },
+    {
+        id: 'dedicated-support',
+        title: 'Dedicated Support',
+        copy: 'Ongoing technical and analytical assistance for organizations requiring a consistent partner across financial modelling, IFRS calculations, dataset processing, and complex analytical workflows.',
+        callout: 'A dedicated technical partner for ongoing analytical and computational needs — tax excluded.',
+        calloutIcon: '▣',
+        checkoutKey: 'dedicatedSupport',
+        prices: { fortnight: 180, monthly: 300 },
+        includesTitle: 'Everything in On-demand Support, and:',
+        includes: [
+            'Dedicated technical assistance',
+            'Priority response and issue resolution',
+            'Guidance on complex financial models',
+            'Support throughout analytical and reporting cycles',
+            'Ongoing workflow assistance',
+        ],
+        excludes:['Custom ETL Pipelines'],
+        ctaLabel: 'Choose plan',
+    },
+    {
+        id: 'enterprise',
+        title: 'Enterprise',
+        copy: 'A tailored IFRS analytics and computational solution for larger organizations requiring customized workflows, institutional onboarding, advanced analytical capabilities, and dedicated technical support.',
+        callout: 'Customized platform capabilities, deployment arrangements, and support for enterprise requirements.',
+        calloutIcon: '⌂',
+        checkoutKey: null,
+        prices: null,
+        includesTitle: 'Everything in Dedicated Support, and:',
+        includes: [
+            'Customized IFRS computational workflows',
+            "Custom ETL Pipelines",
+            'Institutional onboarding and implementation',
+            'Tailored analytical and modelling capabilities',
+            'Dedicated enterprise support contact',
+            'Custom commercial and licensing terms',
+        ],
+        ctaLabel: 'Contact sales',
+        ctaHref: enterpriseInquiryHref,
+    },
 ];
+
 
 function planSortValue(plan: PricingPlan): number {
   const start = getPlanStartingPrice(plan);

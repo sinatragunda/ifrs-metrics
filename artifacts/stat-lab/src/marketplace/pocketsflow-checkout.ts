@@ -31,6 +31,7 @@ export async function startPocketsflowCheckout(
 
   const apiKey = DEFAULT_API_KEY;
   const successUrl = DEFAULT_SUCCESS_URL;
+  const someUrl = "http://localhost:3001";
   const cancelUrl = DEFAULT_ERROR_URL;
 
   const pf = new Pocketsflow({ apiKey });
@@ -64,7 +65,7 @@ export async function startPocketsflowCheckout(
   const session = await pf.checkout.create({
     productId,
     cancelUrl,
-    successUrl,
+    someUrl,
     customerEmail: options?.customerEmail || undefined,
     metadata,
   });

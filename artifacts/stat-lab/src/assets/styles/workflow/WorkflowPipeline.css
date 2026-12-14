@@ -206,9 +206,10 @@
 
 .wf-node.is-dragging .wf-node-header { cursor: grabbing; }
 
+.wf-node-scheduling .wf-node-header { background: #6b5b95; }
 .wf-node-input .wf-node-header { background: #147b69; }
 .wf-node-process .wf-node-header { background: #3d6f8f; }
-.wf-node-output .wf-node-header { background: #8a4a5c; }
+.wf-node-presentation .wf-node-header { background: #8a4a5c; }
 
 .wf-node-remove {
   display: grid;

@@ -69,6 +69,7 @@ export function HttpAuthDialog() {
         if (cancelled || !token) return;
         completedRef.current = true;
         httpService.setAuthToken(token);
+        alert('last one');
         httpService.setTokenGetter(() => getToken());
         if (session?.id) httpService.setSessionId(session.id);
         resolveHttpAuth();

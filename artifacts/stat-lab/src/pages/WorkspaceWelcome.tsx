@@ -8,6 +8,7 @@ import {
   getPlanStartingPrice,
   pricingPlans,
 } from '@/lib/pricing-plans';
+import { rememberTryPlan, seedTryPlanInCart } from '@/lib/try-plan';
 import { isWorkspaceMode } from '@/lib/workspace-mode';
 import '@/assets/styles/workspace-welcome/WorkspaceWelcome.css';
 
@@ -23,8 +24,9 @@ export function WorkspaceWelcomePage() {
     document.title = 'Welcome · IFRS Metrics Workspace';
   }, []);
 
-  if (!isWorkspaceMode()) return <Redirect to="/workspace" />;
-  if (user) return <Redirect to="/workspace" />;
+  if (!isWorkspaceMode()) return <Redirect to="/ifrs" />;
+  // Signed-in users can open the app deliberately; don't auto-bounce off welcome.
+  if (user) return <Redirect to="/workspace/app" />;
 
   return (
     <div className="ww-page">
@@ -95,6 +97,10 @@ export function WorkspaceWelcomePage() {
               <Link
                 href={`/sign-up?tryPlan=${encodeURIComponent(starter.id)}`}
                 className="ww-offer-cta"
+                onClick={() => {
+                  rememberTryPlan(starter.id);
+                  seedTryPlanInCart(starter.id);
+                }}
               >
                 Try this plan <ArrowRight size={14} />
               </Link>

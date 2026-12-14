@@ -1,6 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useUser } from '@clerk/react';
-import { Link, useLocation } from 'wouter';
+import { Link, useLocation, useSearch } from 'wouter';
+import {
+  clearRememberedTryPlan,
+  resolveTryPlanId,
+  selectionFromTryPlan,
+} from '@/lib/try-plan';
 import { useMarketplaceCart } from '@/marketplace';
 import { startPocketsflowCheckout } from '@/marketplace/pocketsflow-checkout';
 import {
@@ -9,14 +14,40 @@ import {
   cartHasLabItems,
   cartHasMarketplaceItems,
   readCheckoutReturnPath,
+  setCheckoutReturnPath,
 } from '@/marketplace/storage';
 
 export function CheckoutReviewPage() {
   const { user, isLoaded } = useUser();
   const [, setLocation] = useLocation();
-  const { cartItems } = useMarketplaceCart();
+  const search = useSearch();
+  const { cartItems, upsertLabSelection } = useMarketplaceCart();
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
+  const tryPlanAppliedRef = useRef('');
+
+  const tryPlanId = useMemo(() => resolveTryPlanId(search), [search]);
+  const tryPlanSelection = useMemo(
+    () => (tryPlanId ? selectionFromTryPlan(tryPlanId) : null),
+    [tryPlanId],
+  );
+
+  useLayoutEffect(() => {
+    if (!tryPlanId || !tryPlanSelection) return;
+    if (tryPlanAppliedRef.current === tryPlanId) return;
+    tryPlanAppliedRef.current = tryPlanId;
+    // Ensure selected plan is in React cart state (storage may already be seeded from signup).
+    upsertLabSelection(tryPlanSelection);
+    setCheckoutReturnPath(LAB_RETURN_PATH);
+    clearRememberedTryPlan();
+
+    const params = new URLSearchParams(search);
+    if (params.has('tryPlan')) {
+      params.delete('tryPlan');
+      const next = params.toString();
+      setLocation(next ? `/checkout?${next}` : '/checkout', { replace: true });
+    }
+  }, [tryPlanId, tryPlanSelection, search, upsertLabSelection, setLocation]);
 
   const hasLab = cartHasLabItems(cartItems);
   const hasMarketplace = cartHasMarketplaceItems(cartItems);
@@ -77,6 +108,13 @@ export function CheckoutReviewPage() {
   };
 
   if (!cartItems.length) {
+    if (tryPlanSelection) {
+      return (
+        <main className="grid min-h-screen place-items-center bg-[#eef4f6] p-6 text-sm text-[#64748b]">
+          Adding plan to cart…
+        </main>
+      );
+    }
     return (
       <main className="grid min-h-screen place-items-center bg-[#eef4f6] p-6 text-[#142a3d]">
         <div className="relative max-w-md">
@@ -85,6 +123,9 @@ export function CheckoutReviewPage() {
             <span className="mb-1 block text-[9px] font-bold uppercase tracking-[.12em] text-[#147b69]">Checkout · Shared cart</span>
             <h1 className="m-0 text-[17px] font-bold tracking-[-.03em]">No checkout selection</h1>
             <p className="mt-2 text-[12px] text-[#52687a]">Add IFRS Lab pricing or Loans & Deposits services before continuing.</p>
+            {tryPlanId && !tryPlanSelection ? (
+              <p className="mt-2 text-[12px] text-[#922f27]">Unknown or non-checkout plan “{tryPlanId}”.</p>
+            ) : null}
             <div className="mt-4 flex flex-wrap justify-center gap-2">
               <Link href="/ifrs#pricing" className={chipPrimary}>IFRS Lab pricing</Link>
               <Link href="/loans-deposits/marketplace?cart=open" className={chipSecondary}>Loans & Deposits cart</Link>

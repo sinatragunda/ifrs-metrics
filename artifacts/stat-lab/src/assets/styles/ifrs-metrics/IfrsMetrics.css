@@ -134,6 +134,7 @@
 .ifrs-page .section-head { display: flex; justify-content: space-between; align-items: end; gap: 30px; margin-bottom: 30px; }
 .ifrs-page .section-index { color: var(--teal); font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .12em; margin-bottom: 10px; }
 .ifrs-page h2.section-title { font-size: clamp(30px, 4vw, 43px); line-height: 1.04; letter-spacing: -.055em; margin: 0; max-width: 540px; }
+.ifrs-page h3.section-title { font-size: clamp(20px, 4vw, 30px); line-height: 1.00; letter-spacing: -.055em; margin: 0; max-width: 600px; }
 .ifrs-page .section-description { color: var(--muted); font-size: 13px; line-height: 1.7; max-width: 335px; margin: 0 0 2px; }
 .ifrs-page .roadmap { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface); }
 .ifrs-page .standard { min-height: 275px; padding: 23px 22px; position: relative; }
@@ -334,12 +335,21 @@
   font-size: 11px;
   line-height: 1.45;
 }
-.ifrs-page .pricing-check {
+.ifrs-page .pricing-check,
+.ifrs-page .pricing-cross {
   width: 14px;
   height: 14px;
   flex: 0 0 auto;
   margin-top: 1px;
+}
+.ifrs-page .pricing-check {
   color: var(--teal);
+}
+.ifrs-page .pricing-cross {
+  color: #c0392b;
+}
+.ifrs-page .pricing-includes li.is-excluded {
+  color: #6b7280;
 }
 .ifrs-page .pricing-note {
   margin: 18px 0 0;

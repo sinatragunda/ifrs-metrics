@@ -114,7 +114,7 @@ export class HttpService {
   }
 
   setTokenGetter(getter: TokenGetter | null) {
-    this.tokenGetter = getter;
+      this.tokenGetter = getter;
   }
 
   setSessionId(sessionId: string | null | undefined) {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {useEffect, useRef, useState, type ReactNode, useCallback} from 'react';
 import { SignIn, SignUp, useAuth, useClerk, useSession, useUser } from '@clerk/react';
 import { Show } from '@clerk/react';
 import { Link, Redirect, useSearch } from 'wouter';
@@ -10,21 +10,63 @@ import { signOutAndClearTokens } from '@/auth/sign-out';
 import { httpService } from '@/lib/http-service';
 import { isHttpAuthOpen } from '@/lib/http-auth-store';
 import { pricingPlans } from '@/lib/pricing-plans';
+import {
+  absoluteAppUrl,
+  absoluteCheckoutUrlForTryPlan,
+  checkoutPathForTryPlan,
+  rememberTryPlan,
+  resolveTryPlanId,
+  seedTryPlanInCart,
+} from '@/lib/try-plan';
 import { readInvitationMember } from '@/lib/workspace-members';
 
 export function HomeRedirect() {
-  return <><Show when="signed-in"><Redirect to="/workspace"/></Show><Show when="signed-out"><IfrsMetrics/></Show></>;
+  // Only auto-route when a tryPlan checkout is pending; otherwise stay on home.
+  const tryPlan = resolveTryPlanId();
+  if (tryPlan) {
+    return (
+      <>
+        <Show when="signed-in"><Redirect to={checkoutPathForTryPlan(tryPlan)} /></Show>
+        <Show when="signed-out"><IfrsMetrics /></Show>
+      </>
+    );
+  }
+  return <IfrsMetrics />;
 }
 
+/** Absolute URL passed to Clerk (required after email OTP / verify links). */
 function authRedirectUrl() {
-  const returnTo = new URLSearchParams(window.location.search).get('returnTo');
-  if (returnTo === '/checkout') return `${basePath}/checkout`;
-  return `${basePath}/workspace`;
+  const params = new URLSearchParams(window.location.search);
+  const returnTo = params.get('returnTo')?.trim() || '';
+  if (returnTo === '/checkout' || returnTo === 'checkout') {
+    const tryPlan = resolveTryPlanId();
+    return tryPlan
+      ? absoluteCheckoutUrlForTryPlan(tryPlan)
+      : absoluteAppUrl('/checkout');
+  }
+  if (returnTo === '/sign-up-complete' || returnTo === 'sign-up-complete') {
+    return absoluteAppUrl('/sign-up-complete');
+  }
+  const tryPlan = resolveTryPlanId();
+  if (tryPlan) {
+    seedTryPlanInCart(tryPlan);
+    return absoluteCheckoutUrlForTryPlan(tryPlan);
+  }
+  return absoluteAppUrl('/workspace');
 }
 
-function workspaceRedirectPath() {
-  const redirect = authRedirectUrl();
-  return redirect.startsWith(basePath) ? redirect.slice(basePath.length) || '/workspace' : redirect;
+/** App path (no origin/basePath) for wouter Redirect after auth. */
+function postAuthAppPath() {
+  const tryPlan = resolveTryPlanId();
+  if (tryPlan) {
+    seedTryPlanInCart(tryPlan);
+    return checkoutPathForTryPlan(tryPlan);
+  }
+  const params = new URLSearchParams(window.location.search);
+  const returnTo = params.get('returnTo')?.trim() || '';
+  if (returnTo === '/checkout' || returnTo === 'checkout') return '/checkout';
+  if (returnTo === '/sign-up-complete' || returnTo === 'sign-up-complete') return '/sign-up-complete';
+  return '/workspace';
 }
 
 export function SignInPage() {
@@ -35,7 +77,7 @@ export function SignInPage() {
   const [tokenReady, setTokenReady] = useState(false);
 
   useEffect(() => {
-    if (!isLoaded || !isSignedIn) {
+      if (!isLoaded || !isSignedIn) {
       setTokenReady(false);
       return;
     }
@@ -65,16 +107,22 @@ export function SignInPage() {
         </div>
       );
     }
-    return <Redirect to={workspaceRedirectPath()} />;
+    return <Redirect to={postAuthAppPath()} />;
   }
+
+  const tryPlanForSignUp = resolveTryPlanId();
+  const signUpUrl = tryPlanForSignUp
+    ? `${basePath}/sign-up?tryPlan=${encodeURIComponent(tryPlanForSignUp)}`
+    : `${basePath}/sign-up`;
 
   return (
     <div className="flex min-h-[100dvh] items-center justify-center bg-[#eef4f6] px-4">
       <SignIn
         routing="path"
         path={`${basePath}/sign-in`}
-        signUpUrl={`${basePath}/sign-up`}
+        signUpUrl={signUpUrl}
         forceRedirectUrl={redirect}
+        fallbackRedirectUrl={redirect}
         signUpForceRedirectUrl={redirect}
       />
     </div>
@@ -85,12 +133,12 @@ export function SignUpPage() {
   const search = useSearch();
   const { isLoaded, isSignedIn } = useAuth();
   const { signOut } = useClerk();
+  const tryPlanId = resolveTryPlanId(search);
   const redirect = authRedirectUrl();
   const params = new URLSearchParams(search);
   const unsafeParams = params.get('unsafe_metadata');
   const unsafeMetadata: SignUpUnsafeMetadata = unsafeParams ? JSON.parse(unsafeParams) : {};
   const fromInvitation = params.get('fromInvitation') === '1';
-  const tryPlanId = params.get('tryPlan')?.trim() || '';
   const tryPlan = tryPlanId
     ? pricingPlans.find((plan) => plan.id === tryPlanId) ?? null
     : null;
@@ -99,12 +147,17 @@ export function SignUpPage() {
   const emailAddress = invitation?.email || emailFromQuery || undefined;
 
   useEffect(() => {
+    if (!tryPlanId) return;
+    rememberTryPlan(tryPlanId);
+    seedTryPlanInCart(tryPlanId);
+  }, [tryPlanId]);
+
+  useEffect(() => {
     if (!isLoaded || !fromInvitation || !isSignedIn) return;
     // Clerk refuses to render <SignUp /> while signed in and sends users to Home (/workspace).
     // Invitation accept needs a fresh sign-up for the invited email.
     const next = new URLSearchParams({ fromInvitation: '1' });
     if (emailAddress) next.set('email', emailAddress);
-    alert("is there any unsafe data ? "+JSON.stringify(unsafeMetadata));
     void signOutAndClearTokens(
       signOut,
       `${window.location.origin}${basePath}/sign-up?${next}`,
@@ -123,8 +176,12 @@ export function SignUpPage() {
   }
 
   if (isSignedIn) {
-    return <Redirect to="/workspace" />;
+    return <Redirect to={postAuthAppPath()} />;
   }
+
+  const signInUrl = tryPlanId
+    ? `${basePath}/sign-in?tryPlan=${encodeURIComponent(tryPlanId)}`
+    : `${basePath}/sign-in`;
 
   return (
     <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-4 bg-[#eef4f6] px-4 py-8">
@@ -148,9 +205,10 @@ export function SignUpPage() {
         key={emailAddress || tryPlanId || 'sign-up'}
         routing="path"
         path={`${basePath}/sign-up`}
-        signInUrl={`${basePath}/sign-in`}
+        signInUrl={signInUrl}
         forceRedirectUrl={redirect}
-        unsafeMetadata={ unsafeMetadata }
+        fallbackRedirectUrl={redirect}
+        unsafeMetadata={unsafeMetadata}
         signInForceRedirectUrl={redirect}
         initialValues={emailAddress ? { emailAddress } : undefined}
       />
@@ -170,13 +228,18 @@ export function ClerkSessionBridge({ children }: { children: ReactNode }) {
 
   // Bind synchronously so child effects that fire API calls already see a getter.
   if (isLoaded && isSignedIn) {
-    httpService.setTokenGetter(() => getToken());
+    httpService.setTokenGetter(() => getToken({template :'ifrs-metrics-dev'}));
     if (sessionId) httpService.setSessionId(sessionId);
   } else if (isLoaded && !isSignedIn && !isHttpAuthOpen()) {
     // While the auth dialog is open we may briefly be signed out; do not wipe tokens
     // that the dialog / retry flow is about to replace.
     httpService.clearAuthToken();
   }
+
+    const getTemplateToken = useCallback(
+        (options) => getToken({ ...options, template: 'ifrs-metrics-dev' }),
+        [getToken]
+    );
 
   useEffect(() => {
     if (!isLoaded) {
@@ -196,8 +259,11 @@ export function ClerkSessionBridge({ children }: { children: ReactNode }) {
     if (!hasRenderedAppRef.current) {
       setAuthReady(false);
     }
-    void bindHttpServiceAuth(getToken, { sessionId }).then((token) => {
-      if (cancelled) return;
+
+
+    void bindHttpServiceAuth(getTemplateToken ,{ sessionId }).then((token) => {
+      console.log('token from bind '+JSON.stringify(token));
+        if (cancelled) return;
       setAuthReady(Boolean(token) || httpService.hasAuthToken);
     });
 
