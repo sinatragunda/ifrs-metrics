@@ -65,7 +65,7 @@ export async function startPocketsflowCheckout(
   const session = await pf.checkout.create({
     productId,
     cancelUrl,
-    someUrl,
+    successUrl,
     customerEmail: options?.customerEmail || undefined,
     metadata,
   });

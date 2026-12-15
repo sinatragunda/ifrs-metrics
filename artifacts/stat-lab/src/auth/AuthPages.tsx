@@ -19,6 +19,7 @@ import {
   seedTryPlanInCart,
 } from '@/lib/try-plan';
 import { readInvitationMember } from '@/lib/workspace-members';
+import '@/assets/styles/auth/SignUpPage.css';
 
 export function HomeRedirect() {
   // Only auto-route when a tryPlan checkout is pending; otherwise stay on home.
@@ -116,15 +117,39 @@ export function SignInPage() {
     : `${basePath}/sign-up`;
 
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-[#eef4f6] px-4">
-      <SignIn
-        routing="path"
-        path={`${basePath}/sign-in`}
-        signUpUrl={signUpUrl}
-        forceRedirectUrl={redirect}
-        fallbackRedirectUrl={redirect}
-        signUpForceRedirectUrl={redirect}
-      />
+    <div className="su-page">
+      <div className="su-atmosphere" aria-hidden="true" />
+      <div className="su-layout su-layout-signin">
+        <aside className="su-shot su-side-left" aria-label="Data safety">
+          <div className="su-shot-chrome">
+            <span className="su-shot-dots" />
+            <span className="su-shot-title">Privacy</span>
+          </div>
+          <div className="su-shot-body">
+            <span className="su-shot-chip">Your data is safe</span>
+            <h2 className="su-shot-heading">Protected while you work</h2>
+            <p className="su-shot-copy">
+              Files and calculations stay in your workspace session — we don’t sell or share your data.
+            </p>
+            <ul className="su-shot-list">
+              <li>Browser-bound workspace access</li>
+              <li>Encrypted account authentication</li>
+              <li>You control who you invite</li>
+            </ul>
+          </div>
+        </aside>
+
+        <div className="su-center">
+          <SignIn
+            routing="path"
+            path={`${basePath}/sign-in`}
+            signUpUrl={signUpUrl}
+            forceRedirectUrl={redirect}
+            fallbackRedirectUrl={redirect}
+            signUpForceRedirectUrl={redirect}
+          />
+        </div>
+      </div>
     </div>
   );
 }
@@ -184,34 +209,68 @@ export function SignUpPage() {
     : `${basePath}/sign-in`;
 
   return (
-    <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-4 bg-[#eef4f6] px-4 py-8">
-      {(tryPlanId || tryPlan) && (
-        <div
-          className="w-full max-w-[440px] rounded-xl border border-[#9bbeb7] bg-[#dcece8] px-4 py-3 text-center"
-          role="status"
-        >
-          <p className="text-[10px] font-bold uppercase tracking-[.14em] text-[#095e55]">
-            {tryPlan ? tryPlan.title : 'Selected plan'}
-          </p>
-          <p className="mt-1 text-sm font-semibold text-[#142a3d]">
-            Register first to proceed further
-          </p>
-          <p className="mt-1 text-xs text-[#52687a]">
-            Create your account to continue with this plan.
-          </p>
+    <div className="su-page">
+      <div className="su-atmosphere" aria-hidden="true" />
+      <div className="su-layout">
+        <aside className="su-shot su-side-left" aria-label="Data safety">
+          <div className="su-shot-chrome">
+            <span className="su-shot-dots" />
+            <span className="su-shot-title">Privacy</span>
+          </div>
+          <div className="su-shot-body">
+            <span className="su-shot-chip">Your data is safe</span>
+            <h2 className="su-shot-heading">Protected while you work</h2>
+            <p className="su-shot-copy">
+              Files and calculations stay in your workspace session — we don’t sell or share your data.
+            </p>
+            <ul className="su-shot-list">
+              <li>Browser-bound workspace access</li>
+              <li>Encrypted account authentication</li>
+              <li>You control who you invite</li>
+            </ul>
+          </div>
+        </aside>
+
+        <div className="su-center">
+          <SignUp
+            key={emailAddress || tryPlanId || 'sign-up'}
+            routing="path"
+            path={`${basePath}/sign-up`}
+            signInUrl={signInUrl}
+            forceRedirectUrl={redirect}
+            fallbackRedirectUrl={redirect}
+            unsafeMetadata={unsafeMetadata}
+            signInForceRedirectUrl={redirect}
+            initialValues={emailAddress ? { emailAddress } : undefined}
+          />
         </div>
-      )}
-      <SignUp
-        key={emailAddress || tryPlanId || 'sign-up'}
-        routing="path"
-        path={`${basePath}/sign-up`}
-        signInUrl={signInUrl}
-        forceRedirectUrl={redirect}
-        fallbackRedirectUrl={redirect}
-        unsafeMetadata={unsafeMetadata}
-        signInForceRedirectUrl={redirect}
-        initialValues={emailAddress ? { emailAddress } : undefined}
-      />
+
+        <aside className="su-shot su-side-right" aria-label="Create account">
+          <div className="su-shot-chrome">
+            <span className="su-shot-dots" />
+            <span className="su-shot-title">Next step</span>
+          </div>
+          <div className="su-shot-body">
+            <span className="su-shot-chip">Before you continue</span>
+            <h2 className="su-shot-heading">Create your account</h2>
+            <p className="su-shot-copy">
+              Register first so we can save your workspace, plan, and checkout securely.
+            </p>
+            {tryPlan ? (
+              <div className="su-shot-note">
+                Continuing with {tryPlan.title}
+                {typeof tryPlan.prices?.fortnight === 'number'
+                  ? ` · from $${tryPlan.prices.fortnight.toFixed(2)}`
+                  : ''}
+              </div>
+            ) : (
+              <div className="su-shot-note">
+                Once you’re signed up, you can pick a plan and open the lab.
+              </div>
+            )}
+          </div>
+        </aside>
+      </div>
     </div>
   );
 }
