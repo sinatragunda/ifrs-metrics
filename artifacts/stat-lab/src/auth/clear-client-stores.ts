@@ -2,6 +2,7 @@ import { clearHttpError } from '@/lib/http-error-store';
 import { rejectHttpAuth } from '@/lib/http-auth-store';
 import { clearProjectFileCache } from '@/lib/project-file-cache';
 import { clearStatusPopup } from '@/lib/status-popup-store';
+import { clearSubscriptionStatus } from '@/lib/subscription-status-store';
 import { httpService } from '@/lib/http-service';
 import { INVITES_STORAGE_KEY } from '@/lib/project-access';
 import { clearInvitationMember } from '@/lib/workspace-members';
@@ -49,6 +50,7 @@ export function clearClientStores(options: ClearClientStoresOptions = {}) {
     clearInvitationMember();
   }
   httpService.clearAuthToken();
+  clearSubscriptionStatus();
   clearHttpError();
   clearStatusPopup();
   rejectHttpAuth(new Error('Signed out'));

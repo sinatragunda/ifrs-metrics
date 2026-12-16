@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ClipboardEvent } from 'react';
-import { ArrowRight, FileSpreadsheet, FolderOpen, FolderPlus, UserPlus, Users, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, FileSpreadsheet, FolderOpen, FolderPlus, UserPlus, Users, X } from 'lucide-react';
+import { Link } from 'wouter';
 import { useSessionUser } from '@/auth/session';
 import {
   addProjectCollaborators,
@@ -12,6 +13,13 @@ import {
 } from '@/lib/project-access';
 import { httpService } from '@/lib/http-service';
 import {
+  effectiveDenyReason,
+  effectiveHasPermission,
+  isDemoSubscription,
+  subscriptionAllowsPermission,
+} from '@/lib/subscription-status';
+import { useSubscriptionStatus } from '@/lib/subscription-status-store';
+import {
   fetchWorkspaceMembers,
   revokeWorkspaceMember,
   type WorkspaceMember,
@@ -20,10 +28,8 @@ import { fetchWorkspaceScopes, type WorkspaceScope } from '@/lib/workspace-templ
 import { fetchWorkspacesIntoStore } from '@/lib/project-store';
 import {
   accessScopeLabel,
-  denyReason,
   normalizeAccessScope,
   workspaceAccessScope,
-  workspaceHasPermission,
 } from '@/lib/workspace-permissions';
 import {
   DEFAULT_WORKSPACE,
@@ -67,6 +73,7 @@ export function WorkspaceHomeSection({
   onStartProject,
 }: WorkspaceHomeSectionProps) {
   const user = useSessionUser();
+  const { status: subscriptionStatus } = useSubscriptionStatus();
   const [showCreateWorkspace, setShowCreateWorkspace] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
   const [workspaceName, setWorkspaceName] = useState('');
@@ -96,9 +103,14 @@ export function WorkspaceHomeSection({
   const workspaces = visibleWorkspaces(projectStore.workspaces, user);
   const activeWorkspace = workspaces.find((workspace) => workspaceKey(workspace) === projectStore.activeWorkspaceId) ?? DEFAULT_WORKSPACE;
   const activeWorkspaceId = workspaceKey(activeWorkspace);
-  const canCreateProjects = workspaceHasPermission(activeWorkspace, 'create_project');
-  const canInviteMembers = workspaceHasPermission(activeWorkspace, 'invite');
-  const canManageMembers = workspaceHasPermission(activeWorkspace, 'manage_members');
+  const isDemoMode = isDemoSubscription(subscriptionStatus);
+  // New workspace is account-level — gated by subscription permissions only.
+  const canCreateAnything = subscriptionAllowsPermission(subscriptionStatus, 'create_project');
+  const canCreateProjects = effectiveHasPermission(activeWorkspace, 'create_project', subscriptionStatus);
+  const canInviteMembers = effectiveHasPermission(activeWorkspace, 'invite', subscriptionStatus);
+  const canManageMembers = effectiveHasPermission(activeWorkspace, 'manage_members', subscriptionStatus);
+  const denyReason = (permission: Parameters<typeof effectiveDenyReason>[0]) =>
+    effectiveDenyReason(permission, subscriptionStatus);
   const activeAccessScope = workspaceAccessScope(activeWorkspace);
   // Match by workspaceId string (API / store key), not numeric workspace.id
   const projects = visibleProjectsInWorkspace(projectStore.projects, activeWorkspaceId, user)
@@ -193,6 +205,10 @@ export function WorkspaceHomeSection({
   const createWorkspace = (event: FormEvent) => {
       event.preventDefault();
       event.stopPropagation();
+      if (!canCreateAnything) {
+        showErrorPopup(denyReason('create_project'));
+        return;
+      }
       const name = workspaceName.trim();
       if (!name || creatingWorkspaceRef.current) return;
 
@@ -548,8 +564,27 @@ export function WorkspaceHomeSection({
         <p className="mt-1 text-sm text-[#64748b]">Manage the current workspace, invite collaborators, and open recent projects.</p>
         <p className="mt-2 text-[11px] font-semibold text-[#40596b]">
           Your access: {accessScopeLabel(activeAccessScope)}
+          {isDemoMode ? ' · Demo mode' : ''}
         </p>
       </div>
+
+      {isDemoMode && (
+        <div
+          className="flex items-start gap-2.5 rounded-[5px] border border-[#e4b8b2] bg-[#fff3f1] px-3 py-2.5 text-[11px] text-[#922f27]"
+          role="status"
+        >
+          <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <div>
+            <strong className="font-bold">Demo mode</strong>
+            <p className="mt-0.5 leading-relaxed">
+              Your account has no active subscription. You can browse workspaces in read-only mode — create, invite, import, and run actions stay disabled until you choose a plan.
+            </p>
+            <Link href="/ifrs#pricing" className="mt-1.5 inline-flex font-semibold text-[#7a241f] underline hover:no-underline">
+              Compare plans
+            </Link>
+          </div>
+        </div>
+      )}
 
       <div className="rounded-2xl border border-[#d2dfe3] bg-white p-5 shadow-sm sm:p-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
@@ -607,17 +642,19 @@ export function WorkspaceHomeSection({
                 <UserPlus size={16}/> Invite
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                setShowCreateWorkspace((value) => !value);
-                setShowInvite(false);
-                setShowMembers(false);
-              }}
-              className="btn-ghost"
-            >
-              <FolderPlus size={16}/> New workspace
-            </button>
+            {canCreateAnything && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCreateWorkspace((value) => !value);
+                  setShowInvite(false);
+                  setShowMembers(false);
+                }}
+                className="btn-ghost"
+              >
+                <FolderPlus size={16}/> New workspace
+              </button>
+            )}
           </div>
         </div>
 
@@ -696,7 +733,7 @@ export function WorkspaceHomeSection({
           </div>
         )}
 
-        {showCreateWorkspace && (
+        {showCreateWorkspace && canCreateAnything && (
           <form onSubmit={createWorkspace} className="mt-4 flex flex-wrap gap-2 rounded-xl bg-[#f4f8f8] p-3">
             <input
               autoFocus

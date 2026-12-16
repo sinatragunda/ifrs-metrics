@@ -53,25 +53,29 @@ export function UserAccountMenu({
   const cardRef = useRef<HTMLDivElement>(null);
   const aboutTitleId = useId();
   const [aboutOpen, setAboutOpen] = useState(false);
-  const [aboutPos, setAboutPos] = useState<{ top: number; left: number } | null>(null);
+  const [aboutPos, setAboutPos] = useState<{ top: number; right: number } | null>(null);
 
   const placeAboutCard = () => {
     const trigger = triggerRef.current;
     if (!trigger) return;
     const rect = trigger.getBoundingClientRect();
     const cardWidth = 272;
+    const cardHeight = cardRef.current?.offsetHeight || 240;
     const gap = 8;
-    const left = Math.min(
-      Math.max(12, rect.right - cardWidth),
-      window.innerWidth - cardWidth - 12,
-    );
-    const top = Math.min(rect.bottom + gap, window.innerHeight - 12);
-    setAboutPos({ top, left });
+    // Keep the card flush with the account menu on the right edge.
+    const right = Math.max(12, window.innerWidth - rect.right);
+    const spaceBelow = window.innerHeight - rect.bottom - gap;
+    const top =
+      spaceBelow >= cardHeight
+        ? rect.bottom + gap
+        : Math.max(12, rect.top - cardHeight - gap);
+    setAboutPos({ top, right });
   };
 
   useEffect(() => {
     if (!aboutOpen) return;
     placeAboutCard();
+    const frame = requestAnimationFrame(() => placeAboutCard());
     const onReposition = () => placeAboutCard();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setAboutOpen(false);
@@ -86,6 +90,7 @@ export function UserAccountMenu({
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('mousedown', onPointerDown);
     return () => {
+      cancelAnimationFrame(frame);
       window.removeEventListener('resize', onReposition);
       window.removeEventListener('scroll', onReposition, true);
       window.removeEventListener('keydown', onKeyDown);
@@ -151,7 +156,7 @@ export function UserAccountMenu({
           aria-modal="true"
           aria-labelledby={aboutTitleId}
           className="fixed z-[60] w-[17rem] rounded-xl border border-[#d2dfe3] bg-white p-4 shadow-lg"
-          style={{ top: aboutPos.top, left: aboutPos.left }}
+          style={{ top: aboutPos.top, right: aboutPos.right }}
         >
           <div className="flex items-start justify-between gap-3">
             <div>

@@ -11,6 +11,10 @@ import { httpService } from '@/lib/http-service';
 import { isHttpAuthOpen } from '@/lib/http-auth-store';
 import { pricingPlans } from '@/lib/pricing-plans';
 import {
+  clearSubscriptionStatus,
+  refreshSubscriptionStatus,
+} from '@/lib/subscription-status-store';
+import {
   absoluteAppUrl,
   absoluteCheckoutUrlForTryPlan,
   checkoutPathForTryPlan,
@@ -85,7 +89,9 @@ export function SignInPage() {
     let cancelled = false;
     void bindHttpServiceAuth(getToken, { sessionId }).then((token) => {
       if (cancelled) return;
-      setTokenReady(Boolean(token) || httpService.hasAuthToken);
+      const ready = Boolean(token) || httpService.hasAuthToken;
+      setTokenReady(ready);
+      if (ready) void refreshSubscriptionStatus();
     });
     return () => {
       cancelled = true;
@@ -293,6 +299,7 @@ export function ClerkSessionBridge({ children }: { children: ReactNode }) {
     // While the auth dialog is open we may briefly be signed out; do not wipe tokens
     // that the dialog / retry flow is about to replace.
     httpService.clearAuthToken();
+    clearSubscriptionStatus();
   }
 
     const getTemplateToken = useCallback(
@@ -309,6 +316,7 @@ export function ClerkSessionBridge({ children }: { children: ReactNode }) {
       if (!isHttpAuthOpen()) {
         httpService.clearAuthToken();
       }
+      clearSubscriptionStatus();
       setAuthReady(true);
       return;
     }
@@ -319,17 +327,19 @@ export function ClerkSessionBridge({ children }: { children: ReactNode }) {
       setAuthReady(false);
     }
 
-
-    void bindHttpServiceAuth(getTemplateToken ,{ sessionId }).then((token) => {
-      console.log('token from bind '+JSON.stringify(token));
-        if (cancelled) return;
-      setAuthReady(Boolean(token) || httpService.hasAuthToken);
+    void bindHttpServiceAuth(getTemplateToken, { sessionId }).then((token) => {
+      if (cancelled) return;
+      const ready = Boolean(token) || httpService.hasAuthToken;
+      setAuthReady(ready);
+      if (ready) {
+        void refreshSubscriptionStatus();
+      }
     });
 
     return () => {
       cancelled = true;
     };
-  }, [getToken, isLoaded, isSignedIn, sessionId]);
+  }, [getToken, isLoaded, isSignedIn, sessionId, getTemplateToken]);
 
   const sessionUser: SessionUser = user
     ? {

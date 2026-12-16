@@ -32,17 +32,38 @@
   inset: 0;
   z-index: -1;
   pointer-events: none;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.ww-atmosphere-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 35%;
+  opacity: 0.28;
+  filter: saturate(0.85) contrast(0.95);
+}
+
+.ww-atmosphere::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
   background:
-    radial-gradient(900px 420px at 88% 8%, rgba(183, 210, 204, 0.55), transparent 60%),
-    radial-gradient(700px 380px at 8% 72%, rgba(183, 210, 204, 0.28), transparent 58%),
-    linear-gradient(180deg, #f4f8f8 0%, #eef4f6 48%, #e8f0f2 100%);
+    radial-gradient(900px 420px at 88% 8%, rgba(183, 210, 204, 0.45), transparent 60%),
+    radial-gradient(700px 380px at 8% 72%, rgba(238, 244, 246, 0.55), transparent 58%),
+    linear-gradient(180deg, rgba(244, 248, 248, 0.72) 0%, rgba(238, 244, 246, 0.82) 48%, rgba(232, 240, 242, 0.9) 100%);
 }
 
 .ww-atmosphere::after {
   content: "";
   position: absolute;
   inset: 0;
-  opacity: 0.35;
+  z-index: 2;
+  opacity: 0.28;
   background-image:
     linear-gradient(rgba(20, 42, 61, 0.035) 1px, transparent 1px),
     linear-gradient(90deg, rgba(20, 42, 61, 0.035) 1px, transparent 1px);

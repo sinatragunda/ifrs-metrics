@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { SignIn, useAuth, useClerk, useSession } from '@clerk/react';
-import { Link } from 'wouter';
+import { Link, useLocation } from 'wouter';
 import { basePath } from '@/auth/clerk-config';
 import { httpService } from '@/lib/http-service';
 import { rejectHttpAuth, resolveHttpAuth, subscribeHttpAuth } from '@/lib/http-auth-store';
 
 export function HttpAuthDialog() {
+  const [location] = useLocation();
+  const onPaymentConfirmed = location.startsWith('/payment-confirmed');
   const [open, setOpen] = useState(false);
   const [ready, setReady] = useState(false);
   const { isLoaded, isSignedIn, getToken } = useAuth();
@@ -19,6 +21,11 @@ export function HttpAuthDialog() {
   useEffect(() => {
     return subscribeHttpAuth(setOpen);
   }, []);
+
+  useEffect(() => {
+    if (!onPaymentConfirmed || !open) return;
+    rejectHttpAuth(new Error('Sign in on this page to continue.'));
+  }, [onPaymentConfirmed, open]);
 
   // Prepare the Clerk form once per dialog open (do not re-run when isSignedIn flips after login).
   useEffect(() => {
@@ -95,7 +102,7 @@ export function HttpAuthDialog() {
     return () => window.removeEventListener('keydown', blockEscape, true);
   }, [open]);
 
-  if (!open) return null;
+  if (!open || onPaymentConfirmed) return null;
 
   const leaveWithoutSigningIn = () => {
     rejectHttpAuth(new Error('Authentication required.'));

@@ -37,7 +37,15 @@ export function WorkspaceWelcomePage() {
 
   return (
     <div className="ww-page">
-      <div className="ww-atmosphere" aria-hidden="true" />
+      <div className="ww-atmosphere" aria-hidden="true">
+        <img
+          className="ww-atmosphere-photo"
+          src={asset('workspace-welcome-bg.jpg')}
+          alt=""
+          width={1920}
+          height={1080}
+        />
+      </div>
 
       <header className="ww-top">
         <div className="ww-frame ww-header">

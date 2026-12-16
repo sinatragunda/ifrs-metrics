@@ -3,7 +3,6 @@ import type { CartItem } from "./types";
 
 
 
-
 const PF_MODE = import.meta.env.VITE_PAYMENTS_MODE;
 
 let DEFAULT_API_KEY: string = String(import.meta.env.VITE_PF_TEST_PAYMENTS_API_KEY);
@@ -12,7 +11,8 @@ if (PF_MODE !== 'test') {
     DEFAULT_API_KEY = String(import.meta.env.VITE_PF_LIVE_PAYMENTS_API_KEY);
 }
 
-const DEFAULT_SUCCESS_URL = String(import.meta.env.VITE_DEFAULT_SUCCESS_URL);
+const BACKEND_SUCCESS_URL = String(import.meta.env.VITE_PF_SUCCESS_CALLBACK_BACKEND);
+const FRONTEND_SUCCESS_URL = String(import.meta.env.VITE_PF_SUCCESS_URL_FRONTEND);
 const DEFAULT_ERROR_URL = String(import.meta.env.VITE_DEFAULT_ERROR_URL);
 
 function env(name: string, fallback: string) {
@@ -30,8 +30,7 @@ export async function startPocketsflowCheckout(
   }
 
   const apiKey = DEFAULT_API_KEY;
-  const successUrl = DEFAULT_SUCCESS_URL;
-  const someUrl = "http://localhost:3001";
+  const successUrl = FRONTEND_SUCCESS_URL;
   const cancelUrl = DEFAULT_ERROR_URL;
 
   const pf = new Pocketsflow({ apiKey });
@@ -53,7 +52,7 @@ export async function startPocketsflowCheckout(
     frequency: "monthly",
     name: `IFRS Metrics subscription ${checkoutId}`,
     price: total,
-    callbackUrl: successUrl,
+    callbackUrl: BACKEND_SUCCESS_URL,
   });
 
   const productId = subscription._id;

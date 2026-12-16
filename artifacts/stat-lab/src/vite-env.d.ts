@@ -15,7 +15,8 @@ interface ImportMetaEnv {
   readonly VITE_PAYMENTS_MODE: string;
   readonly VITE_PF_LIVE_PAYMENTS_API_KEY: string;
   readonly VITE_PF_TEST_PAYMENTS_API_KEY: string;
-  readonly VITE_DEFAULT_SUCCESS_URL: string;
+  readonly VITE_PF_SUCCESS_CALLBACK_BACKEND: string;
+  readonly VITE_PF_SUCCESS_URL_FRONTEND: string;
   readonly VITE_DEFAULT_ERROR_URL: string;
   readonly VITE_WORKSPACE_MODE: boolean;
 

@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { navigate } from 'wouter/use-browser-location';
 import { bindHttpServiceAuth } from '@/auth/bind-http-auth';
 import { httpService } from '@/lib/http-service';
+import { refreshSubscriptionStatus } from '@/lib/subscription-status-store';
 import {
   checkoutPathForTryPlan,
   resolveTryPlanId,
@@ -27,6 +28,7 @@ export function SignUpComplete() {
         showErrorPopup('Could not prepare your auth session. Try signing in again.');
         return;
       }
+      void refreshSubscriptionStatus();
 
       const userDetails = {
         auth_user_id: user?.id,

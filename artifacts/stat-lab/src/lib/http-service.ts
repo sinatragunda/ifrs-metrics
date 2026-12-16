@@ -183,7 +183,8 @@ export class HttpService {
       const data = await parseBody(response);
       if (!response.ok) {
         const error = new HttpError(response, data, url);
-        if (error.requireLogin && allowAuthRetry) {
+        // Unauthenticated calls must not open the global login popup.
+        if (auth && error.requireLogin && allowAuthRetry) {
           // Drop the global loader while the sign-in dialog is open so it isn't covered.
           if (showLoading) endHttpRequest();
           try {

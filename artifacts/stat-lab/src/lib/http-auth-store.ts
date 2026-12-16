@@ -37,7 +37,20 @@ export function subscribeHttpAuth(listener: Listener) {
   };
 }
 
+function isPaymentConfirmedPath() {
+  try {
+    const path = window.location.pathname || '';
+    return path.includes('/payment-confirmed');
+  } catch {
+    return false;
+  }
+}
+
 export function requestHttpAuth() {
+  // Payment confirmation embeds its own sign-in — never open the global popup there.
+  if (isPaymentConfirmedPath()) {
+    return Promise.reject(new Error('Sign in on this page to continue.'));
+  }
   if (pendingPromise) return pendingPromise;
   clearUnblockTimer();
   isOpen = true;

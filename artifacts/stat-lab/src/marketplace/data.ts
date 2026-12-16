@@ -36,7 +36,7 @@ export const LOANS_DEPOSITS_SERVICES: Service[] = [
       {
         id: "core",
         name: "Core",
-        price: 12.99,
+        price: 0.0,
         period: "/mo",
         features: [
           "Loan & deposit book import",

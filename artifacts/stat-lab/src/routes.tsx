@@ -10,8 +10,10 @@ import { basePath, clerkAppearance, clerkProxyUrl, clerkPubKey } from '@/auth/cl
 import { SessionUserContext } from '@/auth/session';
 import { shouldSuppressClerkNavigation } from '@/lib/http-auth-store';
 import { AccountBillingRoute, AccountRoute } from '@/pages/AccountPages';
+import { AccountBillingInvoiceRoute } from '@/pages/BillingInvoicePage';
 import { CheckoutReviewPage } from '@/pages/CheckoutReviewPage';
 import { ConfirmInvitationPage } from '@/pages/ConfirmInvitation';
+import { PaymentConfirmedPage } from '@/pages/PaymentConfirmedPage';
 import { PaymentsForwardPage } from '@/pages/PaymentsForwardPage';
 import { SoftwareVersionsPage } from '@/pages/SoftwareVersions';
 import { UserAuditRoute } from '@/pages/UserAudit';
@@ -31,7 +33,9 @@ export function LocalRoutes() {
         <Route path="/workspace/*?" component={WorkspaceAppRoute}/>
         <Route path="/confirm_invitation" component={ConfirmInvitationPage}/>
         <Route path="/payments" component={PaymentsForwardPage}/>
+        <Route path="/payment-confirmed" component={ClerkSetupPage}/>
         <Route path="/software_versions" component={SoftwareVersionsPage}/>
+        <Route path="/account/billing/:invoiceId" component={ClerkSetupPage}/>
         <Route path="/account/billing" component={ClerkSetupPage}/>
         <Route path="/account/audit" component={ClerkSetupPage}/>
         <Route path="/account" component={ClerkSetupPage}/>
@@ -67,6 +71,7 @@ export function ClerkRoutes() {
     if (next === location || next === current || next === `${location}${window.location.search}`) return;
     // After OTP, Clerk may try /workspace — keep tryPlan users on checkout instead.
     const onAuthRoute = location.startsWith('/sign-in') || location.startsWith('/sign-up');
+    const onPaymentConfirmed = location.startsWith('/payment-confirmed');
     const toCheckout = next === '/checkout' || next.startsWith('/checkout?');
     if (toCheckout) {
       if (replace) setLocation(next, { replace: true });
@@ -74,7 +79,8 @@ export function ClerkRoutes() {
       return;
     }
     const toWorkspace = next === '/workspace' || next.startsWith('/workspace?') || next.startsWith('/workspace/');
-    if (!onAuthRoute && toWorkspace && !next.startsWith('/workspace/welcome')) return;
+    // Allow post-login handoff from auth routes and payment confirmation.
+    if (!onAuthRoute && !onPaymentConfirmed && toWorkspace && !next.startsWith('/workspace/welcome')) return;
     if (replace) setLocation(next, { replace: true });
     else setLocation(next);
   };
@@ -99,7 +105,9 @@ export function ClerkRoutes() {
         <Route path="/workspace/*?" component={WorkspaceAppRoute}/>
         <Route path="/confirm_invitation" component={ConfirmInvitationPage}/>
         <Route path="/payments" component={PaymentsForwardPage}/>
+        <Route path="/payment-confirmed" component={PaymentConfirmedPage}/>
         <Route path="/software_versions" component={SoftwareVersionsPage}/>
+        <Route path="/account/billing/:invoiceId" component={AccountBillingInvoiceRoute}/>
         <Route path="/account/billing" component={AccountBillingRoute}/>
         <Route path="/account/audit" component={UserAuditRoute}/>
         <Route path="/account" component={AccountRoute}/>

@@ -53,12 +53,29 @@ export function workspaceAccessScope(workspace: Pick<WorkspaceRecord, 'accessSco
   return workspace?.accessScope ?? 'admin';
 }
 
+export function scopeAllowsPermission(
+  scope: WorkspaceAccessScope,
+  permission: WorkspacePermission,
+): boolean {
+  return SCOPE_RANK[scope] >= SCOPE_RANK[PERMISSION_MIN_SCOPE[permission]];
+}
+
+/** Highest-ranked scope from a list (e.g. subscription `permissions` array). */
+export function highestAccessScope(
+  scopes: readonly WorkspaceAccessScope[],
+  fallback: WorkspaceAccessScope = 'viewer',
+): WorkspaceAccessScope {
+  if (!scopes.length) return fallback;
+  return scopes.reduce((best, scope) => (
+    SCOPE_RANK[scope] > SCOPE_RANK[best] ? scope : best
+  ));
+}
+
 export function workspaceHasPermission(
   workspace: Pick<WorkspaceRecord, 'accessScope'> | null | undefined,
   permission: WorkspacePermission,
 ): boolean {
-  const scope = workspaceAccessScope(workspace);
-  return SCOPE_RANK[scope] >= SCOPE_RANK[PERMISSION_MIN_SCOPE[permission]];
+  return scopeAllowsPermission(workspaceAccessScope(workspace), permission);
 }
 
 export function accessScopeLabel(scope: WorkspaceAccessScope): string {

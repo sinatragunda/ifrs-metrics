@@ -23,10 +23,15 @@ import {
 } from '@/lib/project-store';
 import { showErrorPopup, showSuccessPopup } from '@/lib/status-popup-store';
 import {
+  canMutateWithSubscription,
+  effectiveDenyReason,
+  effectiveHasPermission,
+  isDemoSubscription,
+} from '@/lib/subscription-status';
+import { useSubscriptionStatus } from '@/lib/subscription-status-store';
+import {
   accessScopeLabel,
-  denyReason,
   workspaceAccessScope,
-  workspaceHasPermission,
   type WorkspacePermission,
 } from '@/lib/workspace-permissions';
 
@@ -312,17 +317,22 @@ export function Workspace() {
   const importIntentRef = useRef<'new' | 'replace'>('new');
   const chatRef = useRef<HTMLDivElement>(null);
 
+  const { status: subscriptionStatus } = useSubscriptionStatus();
   const activeWorkspaceRecord =
     projectStore.workspaces.find((workspace) => workspace.workspaceId === projectStore.activeWorkspaceId)
     ?? DEFAULT_WORKSPACE;
-  const canRunAnalyses = workspaceHasPermission(activeWorkspaceRecord, 'run');
-  const canUpdateFiles = workspaceHasPermission(activeWorkspaceRecord, 'update_files');
-  const canUploadDatasets = workspaceHasPermission(activeWorkspaceRecord, 'upload');
-  const canCreateProjects = workspaceHasPermission(activeWorkspaceRecord, 'create_project');
+  const isDemoMode = isDemoSubscription(subscriptionStatus);
+  const canMutate = canMutateWithSubscription(subscriptionStatus);
+  const canRunAnalyses = effectiveHasPermission(activeWorkspaceRecord, 'run', subscriptionStatus);
+  const canUpdateFiles = effectiveHasPermission(activeWorkspaceRecord, 'update_files', subscriptionStatus);
+  const canUploadDatasets = effectiveHasPermission(activeWorkspaceRecord, 'upload', subscriptionStatus);
+  const canCreateProjects = effectiveHasPermission(activeWorkspaceRecord, 'create_project', subscriptionStatus);
+  const denyReason = (permission: WorkspacePermission) =>
+    effectiveDenyReason(permission, subscriptionStatus);
   const activeAccessScope = workspaceAccessScope(activeWorkspaceRecord);
 
   const ensureWorkspacePermission = (permission: WorkspacePermission) => {
-    if (workspaceHasPermission(activeWorkspaceRecord, permission)) return true;
+    if (effectiveHasPermission(activeWorkspaceRecord, permission, subscriptionStatus)) return true;
     const message = denyReason(permission);
     setError(message);
     showErrorPopup(message);
@@ -1177,7 +1187,13 @@ export function Workspace() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <span className="hidden items-center gap-1.5 rounded-full border border-[#9bbeb7] bg-[#dcece8] px-2.5 py-1 text-[10px] font-semibold text-[#095e55] sm:flex"><span className="h-1.5 w-1.5 rounded-full bg-[#147b69]"/> Browser session</span>
+            {isDemoMode ? (
+              <span className="hidden items-center gap-1.5 rounded-full border border-[#e4b8b2] bg-[#fff3f1] px-2.5 py-1 text-[10px] font-semibold text-[#922f27] sm:flex">
+                Demo mode
+              </span>
+            ) : (
+              <span className="hidden items-center gap-1.5 rounded-full border border-[#9bbeb7] bg-[#dcece8] px-2.5 py-1 text-[10px] font-semibold text-[#095e55] sm:flex"><span className="h-1.5 w-1.5 rounded-full bg-[#147b69]"/> Browser session</span>
+            )}
             <button onClick={() => setProjectManagerOpen(true)} className="btn-secondary"><FolderOpen size={14}/><span className="hidden sm:inline">Projects</span></button>
             <input ref={fileRef} type="file" accept=".csv,.tsv,.xlsx,.xls,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" className="hidden" data-testid="input-file" onChange={(e) => void importFile(e.target.files?.[0])}/>
             <button data-testid="button-import" onClick={() => {
@@ -1186,7 +1202,15 @@ export function Workspace() {
               importIntentRef.current = 'new';
               fileRef.current?.click();
             }} disabled={uploadBusy || !canUploadDatasets} className="btn-secondary disabled:opacity-60" title={canUploadDatasets ? undefined : denyReason('upload')}><Upload size={14}/><span className="hidden sm:inline">{uploadBusy ? 'Reading…' : 'Import data'}</span></button>
-            <button data-testid="button-export" onClick={exportCsv} className="btn-primary"><ArrowDownToLine size={14}/><span className="hidden sm:inline">Export CSV</span></button>
+            <button
+              data-testid="button-export"
+              onClick={exportCsv}
+              disabled={!canMutate}
+              className="btn-primary disabled:opacity-60"
+              title={canMutate ? undefined : denyReason('run')}
+            >
+              <ArrowDownToLine size={14}/><span className="hidden sm:inline">Export CSV</span>
+            </button>
             <UserAccountMenu />
           </div>
         </div>
@@ -1329,7 +1353,7 @@ export function Workspace() {
               </section>
               </>}
             </> : <section className="stat-card min-h-[420px] p-5 appear">
-              <div className="mb-5 flex items-start justify-between"><div><div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[.14em] text-[#147b69]"><BarChart3 size={14}/> Notebook</div><h2 className="mt-1 text-lg font-bold text-[#142a3d]">Analysis results</h2><p className="mt-1 text-xs text-[#64748b]">Computed locally from {dataset.name}</p></div><button data-testid="button-clear-results" disabled={!results.length} onClick={() => setSaved((old) => ({ ...old, results:[] }))} className="btn-secondary disabled:opacity-40"><Trash2 size={13}/> Clear all</button></div>
+              <div className="mb-5 flex items-start justify-between"><div><div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[.14em] text-[#147b69]"><BarChart3 size={14}/> Notebook</div><h2 className="mt-1 text-lg font-bold text-[#142a3d]">Analysis results</h2><p className="mt-1 text-xs text-[#64748b]">Computed locally from {dataset.name}</p></div><button data-testid="button-clear-results" disabled={!results.length || !canMutate} onClick={() => setSaved((old) => ({ ...old, results:[] }))} className="btn-secondary disabled:opacity-40" title={canMutate ? undefined : denyReason('run')}><Trash2 size={13}/> Clear all</button></div>
               {!results.length ? <div data-testid="empty-results" className="fine-grid rounded-xl border border-dashed border-[#d2dfe3] p-10 text-center"><div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[#dcece8] text-[#147b69]"><BarChart3 size={20}/></div><h3 className="mt-4 text-sm font-bold text-[#142a3d]">Your results will live here</h3><p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-[#64748b]">Run a summary, histogram, or t-test to create an auditable snapshot from the current dataset.</p><button data-testid="button-first-summary" onClick={() => { if (!ensureWorkspacePermission('run')) return; setActiveTab('data'); runDescriptive(); }} disabled={!canRunAnalyses} className="btn-primary mt-4 disabled:opacity-50">Run a summary</button></div> :
                 <div className="space-y-3">{results.map((r) => <article data-testid={`result-card-${r.id}`} key={r.id} className="rounded-xl border border-[#d2dfe3] bg-[#f8faf9] p-4">
                   <div className="flex items-start justify-between gap-3"><div><h3 className="text-sm font-bold text-[#142a3d]">{r.title}</h3><p className="mt-1 text-xs text-[#64748b]">{r.summary}</p></div><span className="mono shrink-0 text-[9px] text-[#64748b]">{new Date(r.createdAt).toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' })}</span></div>
@@ -1373,7 +1397,7 @@ export function Workspace() {
             {!filteredCatalog.length && <div data-testid="catalog-empty" className="col-span-full rounded-xl border border-dashed border-[#d2dfe3] p-8 text-center text-xs text-[#64748b]">No methods match “{search}”. Try another search.</div>}
           </div>
         </section>
-        <footer className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-[#cbd8df] py-4 text-[10px] text-[#64748b]"><span className="flex items-center gap-1.5"><Check size={12} className="text-[#147b69]"/> Workspace saved locally</span><button data-testid="button-reset-footer" onClick={() => { clearDatasetView(); setActiveTab('data'); }} className="btn-ghost !px-2 !py-1">Clear dataset <ChevronRight size={12}/></button></footer>
+        <footer className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-[#cbd8df] py-4 text-[10px] text-[#64748b]"><span className="flex items-center gap-1.5"><Check size={12} className="text-[#147b69]"/> Workspace saved locally</span><button data-testid="button-reset-footer" disabled={!canMutate} onClick={() => { clearDatasetView(); setActiveTab('data'); }} className="btn-ghost !px-2 !py-1 disabled:opacity-40" title={canMutate ? undefined : denyReason('run')}>Clear dataset <ChevronRight size={12}/></button></footer>
         </>}
       </div>
     </main>
