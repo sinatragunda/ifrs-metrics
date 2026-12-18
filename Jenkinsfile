@@ -12,22 +12,28 @@ pipeline {
                 checkout scm
             }
         }
+        stage('Install') {
+            steps {
+                sh 'npm ci'
+            }
+        }
         stage('Build') {
             steps {
                 sh 'echo "Building..."'
-                // e.g. sh 'npm ci && npm run build'
+                sh 'npm run build'
             }
         }
         stage('Test') {
             steps {
-                sh 'echo "Testing..."'
+                sh 'echo "Testing  IFRS Metrics UI Application..."'
                 // e.g. sh 'npm test'
             }
         }
         stage('Deploy') {
             when { branch 'production' }
             steps {
-                sh 'echo "Deploying..."'
+                sh 'echo "Deploying IFRS Metrics UI Application.."'
+                sh 'npm run dev'
             }
         }
     }
