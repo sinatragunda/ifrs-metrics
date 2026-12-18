@@ -380,14 +380,15 @@ export function normalizePaymentIntent(
 }
 
 /** GET /billing/payments/{payment_intent_id} — public payment confirmation lookup. */
-export async function fetchPaymentIntent(paymentIntentId: string) {
-  const payload = await httpService.get(
-    `/billing/payments/${encodeURIComponent(paymentIntentId)}`,
+export async function confirmPayment(referenceId: string ,payment_details : any) {
+  const payload = await httpService.post(
+    `/billing/confirm-payment/${encodeURIComponent(referenceId)}`,
     {
       auth: false,
       notifyError: false,
       showLoading: false,
+      ...payment_details,
     },
   );
-  return normalizePaymentIntent(payload, paymentIntentId);
+  return normalizePaymentIntent(payload, referenceId);
 }

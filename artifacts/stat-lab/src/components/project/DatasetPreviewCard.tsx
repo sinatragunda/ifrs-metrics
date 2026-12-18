@@ -140,6 +140,9 @@ export function DatasetPreviewCard({
             <p className="text-[11px] text-[#64748b]">
               {dataset?.name || 'Dataset'} <span className="px-1">·</span> {appliedFilter ? `${rows.length} filtered rows` : 'All rows'}
             </p>
+            <p className="text-[11px] text-[#64748b]">
+              {dataset?.version_number || 'Version'} <span className="px-1">·</span> {appliedFilter ? `${rows.length} filtered rows` : 'All rows'}
+            </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">

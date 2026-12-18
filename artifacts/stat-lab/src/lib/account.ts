@@ -13,6 +13,7 @@ export type AccountSubscriptionDetails = {
   hasActiveSubscription: boolean;
   status: string;
   entitlement: string;
+  permissions: string[];
   planName: string;
   planType: string;
   periodStart: string;
@@ -100,6 +101,13 @@ function normalizeSubscriptionDetails(value: unknown): AccountSubscriptionDetail
     || (nestedSubscription ? pickString(nestedSubscription, ['status'], '') : '')
     || 'inactive';
 
+  const permissionsRaw = record.permissions ?? record.permission ?? record.scopes;
+  const permissions = Array.isArray(permissionsRaw)
+    ? permissionsRaw.map((item) => String(item).trim()).filter(Boolean)
+    : typeof permissionsRaw === 'string' && permissionsRaw.trim()
+      ? permissionsRaw.split(/[,|]/).map((part) => part.trim()).filter(Boolean)
+      : [];
+
   return {
     hasActiveSubscription: pickBoolean(record, [
       'hasActiveSubscription',
@@ -107,6 +115,7 @@ function normalizeSubscriptionDetails(value: unknown): AccountSubscriptionDetail
     ], false),
     status,
     entitlement: pickString(record, ['entitlement'], '—'),
+    permissions,
     planName,
     planType,
     periodStart: pickString(record, ['periodStart', 'period_start'], '')

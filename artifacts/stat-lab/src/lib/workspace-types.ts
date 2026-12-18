@@ -3,6 +3,7 @@ export type Field = { name: string; type: string };
 export type Dataset = {
     name: string;
     columns: Field[];
+    versio_number: number;
     rows: Record<string, string | number | null>[];
 };
 

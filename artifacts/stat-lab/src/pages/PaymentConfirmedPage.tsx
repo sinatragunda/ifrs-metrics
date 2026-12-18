@@ -4,7 +4,7 @@ import { Show, SignIn, useAuth } from '@clerk/react';
 import { CheckCircle2, AlertTriangle } from 'lucide-react';
 import { basePath } from '@/auth/clerk-config';
 import {
-  fetchPaymentIntent,
+  confirmPayment,
   formatBillingDateTime,
   formatBillingMoney,
   formatPlanName,
@@ -53,7 +53,13 @@ export function PaymentConfirmedPage() {
     setLoading(true);
     setError('');
 
-    void fetchPaymentIntent(query.paymentIntentId)
+    const paymentDetails = {
+        order_id : query.orderId ,
+        payment_intent_id : query.paymentIntentId,
+        subscription_id: query.productId
+    };
+
+    void confirmPayment(query.productId ,paymentDetails)
       .then((detail) => {
         if (cancelled) return;
         setPayment(detail);

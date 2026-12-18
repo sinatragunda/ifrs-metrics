@@ -4,6 +4,7 @@ import { Link, useLocation } from 'wouter';
 import { basePath } from '@/auth/clerk-config';
 import { httpService } from '@/lib/http-service';
 import { rejectHttpAuth, resolveHttpAuth, subscribeHttpAuth } from '@/lib/http-auth-store';
+import { refreshSubscriptionStatus } from '@/lib/subscription-status-store';
 
 export function HttpAuthDialog() {
   const [location] = useLocation();
@@ -76,9 +77,9 @@ export function HttpAuthDialog() {
         if (cancelled || !token) return;
         completedRef.current = true;
         httpService.setAuthToken(token);
-        alert('last one');
         httpService.setTokenGetter(() => getToken());
         if (session?.id) httpService.setSessionId(session.id);
+        void refreshSubscriptionStatus();
         resolveHttpAuth();
       } catch {
         // Keep the form visible so the user can try again.

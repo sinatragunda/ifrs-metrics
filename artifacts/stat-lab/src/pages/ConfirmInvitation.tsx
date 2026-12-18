@@ -3,20 +3,31 @@ import { useSearch } from 'wouter';
 import { basePath } from '@/auth/clerk-config';
 import { httpService } from '@/lib/http-service';
 import {
+  buildInvitationUnsafeMetadata,
   parseWorkspaceMember,
   storeInvitationMember,
+  storeInvitationUnsafeMetadata,
 } from '@/lib/workspace-members';
 
-function invitationSignUpUrl(email?: string ,unsafeMetadata? : SignUpUnsafeMetadata) {
+function invitationSignUpUrl(email?: string) {
   const params = new URLSearchParams({ fromInvitation: '1' });
-  if (email) {
-      params.set('email', email);
-  }
-  if(unsafeMetadata)params.set('unsafe_metadata',JSON.stringify(unsafeMetadata));
-
-  params.set('returnTo','sign-up-complete');
-
+  if (email) params.set('email', email);
+  params.set('returnTo', 'sign-up-complete');
   return `${window.location.origin}${basePath}/sign-up?${params}`;
+}
+
+function pickInvitationId(payload: unknown): string {
+  if (!payload || typeof payload !== 'object') return '';
+  const record = payload as Record<string, unknown>;
+  const nested = record.invitation && typeof record.invitation === 'object'
+    ? record.invitation as Record<string, unknown>
+    : record;
+  for (const key of ['invitation_id', 'invitationId', 'id']) {
+    const value = nested[key] ?? record[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  }
+  return '';
 }
 
 export function ConfirmInvitationPage() {
@@ -38,31 +49,37 @@ export function ConfirmInvitationPage() {
 
     httpService
       .post('/confirm_invitation', { token })
-      .then((res :any) => {
+      .then((res: unknown) => {
         if (cancelled) return;
 
+        const invitationId = pickInvitationId(res);
         const member = parseWorkspaceMember(res);
-        if (member) storeInvitationMember(member);
+        if (member) {
+          storeInvitationMember({
+            ...member,
+            invitationId: invitationId || member.invitationId,
+          });
+        }
 
         setStatus('success');
         setMessage('Invitation confirmed. Redirecting to sign up…');
 
-        // Full navigation so Clerk remounts SignUp with invitation initialValues
-        // (SPA setLocation was bouncing signed-in sessions to /workspace).
-        const userAlreadyExist = res?.user_already_exists ?? false;
+        const record = res && typeof res === 'object' ? res as Record<string, unknown> : {};
+        const userAlreadyExist = Boolean(
+          record.user_already_exists ?? record.userAlreadyExists,
+        );
 
-        if(userAlreadyExist) {
-            const loginUrl =  `${window.location.origin}${basePath}/login`;
-            window.location.assign(loginUrl);
-            return;
+        if (userAlreadyExist) {
+          window.location.assign(`${window.location.origin}${basePath}/sign-in`);
+          return;
         }
 
-        const unsafeMetadata = {
-            'post_event':'workspace_membership_join',
-            'invitation_id' : res?.invitation_id,
-        };
+        // Sign-up page fills Clerk unsafeMetadata whenever fromInvitation=1.
+        storeInvitationUnsafeMetadata(buildInvitationUnsafeMetadata(invitationId));
 
-        window.location.assign(invitationSignUpUrl(member?.email?.trim() ,unsafeMetadata));
+        // Full navigation so Clerk remounts SignUp with invitation initialValues
+        // (SPA setLocation was bouncing signed-in sessions to /workspace).
+        window.location.assign(invitationSignUpUrl(member?.email?.trim()));
       })
       .catch((error) => {
         if (cancelled) return;

@@ -6,9 +6,14 @@ export type WorkspaceMember = {
   scope: string;
   email?: string;
   workspace?: string;
+  /** From /confirm_invitation — used to rebuild Clerk unsafeMetadata if the query param is dropped. */
+  invitationId?: string;
 };
 
 const INVITATION_MEMBER_KEY = 'statlab-invitation-member-v1';
+const INVITATION_UNSAFE_METADATA_KEY = 'statlab-invitation-unsafe-metadata-v1';
+
+export type InvitationUnsafeMetadata = Record<string, unknown>;
 
 function readString(...values: unknown[]) {
   for (const value of values) {
@@ -51,6 +56,12 @@ export function parseWorkspaceMember(value: unknown): WorkspaceMember | null {
     nested.workspace_id,
     nested.workspaceId,
   ) || undefined;
+  const invitationId = readString(
+    nested.invitation_id,
+    nested.invitationId,
+    record.invitation_id,
+    record.invitationId,
+  ) || undefined;
 
   if (!id && !username && !email) return null;
   return {
@@ -59,6 +70,17 @@ export function parseWorkspaceMember(value: unknown): WorkspaceMember | null {
     scope,
     email,
     workspace,
+    invitationId,
+  };
+}
+
+/** Default Clerk unsafeMetadata for invitation sign-ups. */
+export function buildInvitationUnsafeMetadata(
+  invitationId?: string | null,
+): InvitationUnsafeMetadata {
+  return {
+    post_event: 'workspace_membership_join',
+    ...(invitationId ? { invitation_id: invitationId } : {}),
   };
 }
 
@@ -97,6 +119,31 @@ export function readInvitationMember(): WorkspaceMember | null {
   }
 }
 
+export function storeInvitationUnsafeMetadata(metadata: InvitationUnsafeMetadata) {
+  try {
+    sessionStorage.setItem(INVITATION_UNSAFE_METADATA_KEY, JSON.stringify(metadata));
+  } catch {
+    // Ignore quota / privacy-mode failures.
+  }
+}
+
+export function readInvitationUnsafeMetadata(): InvitationUnsafeMetadata | null {
+  try {
+    const raw = sessionStorage.getItem(INVITATION_UNSAFE_METADATA_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed as InvitationUnsafeMetadata;
+  } catch {
+    return null;
+  }
+}
+
+export function clearInvitationUnsafeMetadata() {
+  sessionStorage.removeItem(INVITATION_UNSAFE_METADATA_KEY);
+}
+
 export function clearInvitationMember() {
   sessionStorage.removeItem(INVITATION_MEMBER_KEY);
+  clearInvitationUnsafeMetadata();
 }

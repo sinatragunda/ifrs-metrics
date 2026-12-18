@@ -205,7 +205,7 @@ export function AccountProjectsPage() {
   return <main className="min-h-screen bg-[#eef4f6] px-4 py-7 text-[#142a3d] sm:px-8">
     <div className="mx-auto max-w-6xl">
       <nav aria-label="Breadcrumb" className="mb-4 flex items-center gap-2 text-[11px] text-[#737a77]">
-        <Link href="/ifrs" className="font-medium hover:text-[#147b69] hover:underline">Home</Link>
+        <Link href="/workspace" className="font-medium hover:text-[#147b69] hover:underline">Workspace</Link>
         <span>/</span><span className="font-semibold text-[#34434a]">Account</span>
       </nav>
 

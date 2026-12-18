@@ -12,11 +12,9 @@ import { httpService } from '@/lib/http-service';
 import { loadProjectFileDataset } from '@/lib/project-file-cache';
 import { isWorkspaceMode } from '@/lib/workspace-mode';
 import {
-  fetchWorkspaceProjects,
   fetchUserProjects,
   fetchWorkspacesIntoStore,
   mergeUserProjects,
-  mergeWorkspaceProjects,
   parseProject,
   readProjectStore,
   readProjectStoreAsync,
@@ -690,13 +688,13 @@ export function Workspace() {
       setProjectStandardInput('');
     };
 
-    const refreshWorkspaceProjects = (preferActiveId?: string) => {
-      if (!workspaceId) return Promise.resolve();
-      return fetchWorkspaceProjects(workspaceId)
+    /** After a successful create, re-fetch GET /projects and merge the latest list. */
+    const syncProjectsAfterCreate = (preferActiveId?: string) => {
+      if (!PROJECTS_API_URL) return Promise.resolve();
+      return fetchUserProjects()
         .then((projects) => {
           setProjectStore((old) => {
-            if (old.activeWorkspaceId !== workspaceId) return old;
-            const next = mergeWorkspaceProjects(old, workspaceId, projects);
+            const next = mergeUserProjects(old, projects);
             if (preferActiveId && next.projects.some((item) => item.id === preferActiveId)) {
               return { ...next, activeProjectId: preferActiveId, activeFileId: null };
             }
@@ -704,13 +702,12 @@ export function Workspace() {
           });
         })
         .catch((error) => {
-          showErrorPopup(error instanceof Error ? error.message : 'Failed to refresh workspace projects.');
+          showErrorPopup(error instanceof Error ? error.message : 'Failed to refresh projects.');
         });
     };
 
     if (!PROJECTS_API_URL) {
       applyCreated(project);
-      void refreshWorkspaceProjects(project.id);
       return;
     }
 
@@ -728,7 +725,7 @@ export function Workspace() {
         };
         applyCreated(created);
         setProjectManagerOpen(false);
-        return refreshWorkspaceProjects(created.id);
+        return syncProjectsAfterCreate(created.id);
       }, (error) => showErrorPopup(error?.message));
   };
   const hydrateAndOpenFile = async (project: Project, file: ProjectFile, options?: { openDataTab?: boolean }) => {

@@ -12,7 +12,7 @@ import type { WorkspaceRecord } from '@/lib/workspace-types';
 export type UserSubscriptionStatus = {
   hasActiveSubscription: boolean;
   entitlement: string;
-  /** Product-level scopes from GET /users/subscription/status `permissions`. */
+  /** Product-level scopes from GET /account `permissions` / subscriptionDetails. */
   permissions: WorkspaceAccessScope[];
   status: string;
   planName: string;
@@ -77,14 +77,19 @@ export function normalizeSubscriptionStatus(payload: unknown): UserSubscriptionS
     || asRecord(root.subscription)
     || root;
 
+  // Permissions may live on subscriptionDetails or the /account root.
+  const permissions = pickPermissions(nested);
+  const rootPermissions = pickPermissions(root);
+  const mergedPermissions = permissions.length ? permissions : rootPermissions;
+
   return {
     hasActiveSubscription: pickBoolean(nested, [
       'hasActiveSubscription',
       'has_active_subscription',
-    ], false),
-    entitlement: pickString(nested, ['entitlement'], 'none').toLowerCase(),
-    permissions: pickPermissions(nested),
-    status: pickString(nested, ['status'], 'inactive'),
+    ], pickBoolean(root, ['hasActiveSubscription', 'has_active_subscription'], false)),
+    entitlement: pickString(nested, ['entitlement'], pickString(root, ['entitlement'], 'none')).toLowerCase(),
+    permissions: mergedPermissions,
+    status: pickString(nested, ['status'], pickString(root, ['status'], 'inactive')),
     planName: pickString(nested, ['planName', 'plan_name', 'plan'], ''),
     planType: pickString(nested, ['planType', 'plan_type'], ''),
     periodStart: pickString(nested, ['periodStart', 'period_start']),
@@ -93,8 +98,10 @@ export function normalizeSubscriptionStatus(payload: unknown): UserSubscriptionS
   };
 }
 
+/** Loads subscription gates from GET /account (called right after login). */
 export async function fetchSubscriptionStatus() {
-  const payload = await httpService.get('/users/subscription/status', {
+  const payload = await httpService.get('/account', {
+    auth: true,
     notifyError: false,
     showLoading: false,
   });
@@ -129,7 +136,7 @@ export function canMutateWithSubscription(status: UserSubscriptionStatus | null 
 }
 
 /**
- * Product gate from GET /users/subscription/status:
+ * Product gate from GET /account subscription details:
  * - hasActiveSubscription false → nothing allowed
  * - hasActiveSubscription true → enable by `permissions` (viewer | editor | read_write | admin)
  */

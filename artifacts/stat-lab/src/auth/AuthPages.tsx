@@ -22,8 +22,24 @@ import {
   resolveTryPlanId,
   seedTryPlanInCart,
 } from '@/lib/try-plan';
-import { readInvitationMember } from '@/lib/workspace-members';
+import {
+  buildInvitationUnsafeMetadata,
+  readInvitationMember,
+  readInvitationUnsafeMetadata,
+  storeInvitationUnsafeMetadata,
+} from '@/lib/workspace-members';
 import '@/assets/styles/auth/SignUpPage.css';
+
+function parseUnsafeMetadataParam(raw: string | null): Record<string, unknown> {
+  if (!raw?.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
 
 export function HomeRedirect() {
   // Only auto-route when a tryPlan checkout is pending; otherwise stay on home.
@@ -167,8 +183,6 @@ export function SignUpPage() {
   const tryPlanId = resolveTryPlanId(search);
   const redirect = authRedirectUrl();
   const params = new URLSearchParams(search);
-  const unsafeParams = params.get('unsafe_metadata');
-  const unsafeMetadata: SignUpUnsafeMetadata = unsafeParams ? JSON.parse(unsafeParams) : {};
   const fromInvitation = params.get('fromInvitation') === '1';
   const tryPlan = tryPlanId
     ? pricingPlans.find((plan) => plan.id === tryPlanId) ?? null
@@ -177,6 +191,28 @@ export function SignUpPage() {
   const emailFromQuery = params.get('email')?.trim() || '';
   const emailAddress = invitation?.email || emailFromQuery || undefined;
 
+  // fromInvitation=1 → always set invitation unsafeMetadata for Clerk SignUp
+  // (URL may only have fromInvitation + email after remounts).
+  const queryUnsafeMetadata = parseUnsafeMetadataParam(params.get('unsafe_metadata'));
+  const storedUnsafeMetadata = readInvitationUnsafeMetadata() || {};
+  const invitationId = String(
+    queryUnsafeMetadata.invitation_id
+      || storedUnsafeMetadata.invitation_id
+      || invitation?.invitationId
+      || '',
+  ).trim();
+  const unsafeMetadata = fromInvitation
+    ? {
+        ...buildInvitationUnsafeMetadata(invitationId || undefined),
+        ...storedUnsafeMetadata,
+        ...queryUnsafeMetadata,
+      }
+    : {
+        ...storedUnsafeMetadata,
+        ...queryUnsafeMetadata,
+      };
+  const hasUnsafeMetadata = Object.keys(unsafeMetadata).length > 0;
+
   useEffect(() => {
     if (!tryPlanId) return;
     rememberTryPlan(tryPlanId);
@@ -184,17 +220,24 @@ export function SignUpPage() {
   }, [tryPlanId]);
 
   useEffect(() => {
+    if (!fromInvitation) return;
+    storeInvitationUnsafeMetadata(unsafeMetadata);
+  }, [fromInvitation, search]);
+
+  useEffect(() => {
     if (!isLoaded || !fromInvitation || !isSignedIn) return;
     // Clerk refuses to render <SignUp /> while signed in and sends users to Home (/workspace).
     // Invitation accept needs a fresh sign-up for the invited email.
     const next = new URLSearchParams({ fromInvitation: '1' });
     if (emailAddress) next.set('email', emailAddress);
+    const returnTo = params.get('returnTo')?.trim();
+    if (returnTo) next.set('returnTo', returnTo);
     void signOutAndClearTokens(
       signOut,
       `${window.location.origin}${basePath}/sign-up?${next}`,
       { preserveInvitation: true },
     );
-  }, [isLoaded, fromInvitation, isSignedIn, signOut, emailAddress]);
+  }, [isLoaded, fromInvitation, isSignedIn, signOut, emailAddress, search]);
 
   if (!isLoaded || (fromInvitation && isSignedIn)) {
     return (
@@ -239,13 +282,13 @@ export function SignUpPage() {
 
         <div className="su-center">
           <SignUp
-            key={emailAddress || tryPlanId || 'sign-up'}
+            key={`${emailAddress || tryPlanId || 'sign-up'}:${fromInvitation ? 'invite' : 'plain'}`}
             routing="path"
             path={`${basePath}/sign-up`}
             signInUrl={signInUrl}
             forceRedirectUrl={redirect}
             fallbackRedirectUrl={redirect}
-            unsafeMetadata={unsafeMetadata}
+            unsafeMetadata={fromInvitation || hasUnsafeMetadata ? unsafeMetadata : undefined}
             signInForceRedirectUrl={redirect}
             initialValues={emailAddress ? { emailAddress } : undefined}
           />
